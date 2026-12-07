@@ -1,0 +1,44 @@
+# Local development: `docker compose up`, then open http://localhost:5173
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: spotter
+      POSTGRES_USER: spotter
+      POSTGRES_PASSWORD: spotter
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  api:
+    build: ./backend
+    command: python manage.py runserver 0.0.0.0:8000
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      DEBUG: "true"
+      DATABASE_URL: postgres://spotter:spotter@db:5432/spotter
+      REDIS_URL: redis://redis:6379/0
+      ALLOWED_HOSTS: "*"
+    ports: ["8000:8000"]
+    volumes: [./backend:/app]
+    depends_on: [db, redis]
+
+  web:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    environment:
+      API_PROXY_TARGET: http://api:8000
+    ports: ["5173:5173"]
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on: [api]
+
+volumes:
+  pgdata:

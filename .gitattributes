@@ -1,0 +1,5 @@
+# Keep LF line endings in the repo so Linux CI and Docker see the same files as Windows.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
