@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from trips.domain.alternatives import MAX_DURATION_RATIO
 from trips.domain.corridor import corridor_grid
 from trips.domain.heatmap import FRAME_COUNT, build_frames
 from trips.domain.ranking import RankedRoute, covered_miles, rank_routes, summarize_route
@@ -187,8 +188,16 @@ async def create_plan(
     if len(candidates) < 3:
         warnings.append(
             f"Only {len(candidates)} distinct truck route{'s' if len(candidates) != 1 else ''} "
-            "found between these places within 1.5x the fastest travel time."
+            "found between these places within twice the fastest travel time."
         )
+    fastest_s = min(candidate.timeline.duration_s for _, candidate, _ in planned)
+    for route_id, candidate, _ in planned:
+        ratio = candidate.timeline.duration_s / fastest_s
+        if ratio > MAX_DURATION_RATIO:
+            warnings.append(
+                f"Route {route_id} takes {ratio:.1f}x as long as the fastest route; it is shown "
+                "because no closer third route exists."
+            )
     if unknown_checkpoints:
         warnings.append(
             f"Weather was unavailable for {unknown_checkpoints} checkpoint"

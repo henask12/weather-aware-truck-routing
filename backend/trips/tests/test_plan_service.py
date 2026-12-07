@@ -198,8 +198,17 @@ def test_a_retried_corridor_is_not_retried_again():
     assert sum(1 for call in routing.calls if call.get("via")) == 3
 
 
-def test_detours_much_slower_than_the_fastest_route_are_dropped():
-    crawl = path_route([ORIGIN, (41.0, -102.5), DESTINATION], 6.5 * HOUR)  # > 1.5 x 4 h
+def test_a_slower_distinct_route_fills_in_when_nothing_closer_exists():
+    crawl = path_route([ORIGIN, (41.0, -102.5), DESTINATION], 6.5 * HOUR)  # 1.6x the 4 h
+    result, timings = plan(routing=FakeRouting(alternatives=[DIRECT], detours=[[crawl], [SOUTH]]))
+    assert len(result["routes"]) == 3
+    assert "kept, over 1.5x time" in timings["routing"][1]
+    slow = next(r for r in result["routes"] if r["duration_s"] == 6.5 * HOUR)
+    assert any(w.startswith(f"Route {slow['id']} takes 1.6x as long") for w in result["warnings"])
+
+
+def test_routes_over_twice_the_fastest_time_are_never_used():
+    crawl = path_route([ORIGIN, (41.0, -102.5), DESTINATION], 8.5 * HOUR)  # > 2 x 4 h
     result, _ = plan(routing=FakeRouting(alternatives=[DIRECT], detours=[[crawl], [SOUTH]]))
     assert len(result["routes"]) == 2
     assert "Only 2 distinct truck routes" in result["warnings"][0]

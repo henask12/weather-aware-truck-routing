@@ -5,7 +5,7 @@ import type { ImageSource, MapLayerMouseEvent } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import MapGL, { Layer, Marker, NavigationControl, Popup, Source, useMap, type MapRef } from 'react-map-gl/maplibre'
-import type { Checkpoint, Heatmap, Plan, PlanRoute } from '@/api/types'
+import type { Checkpoint, Heatmap, Plan } from '@/api/types'
 import { LevelTag } from '@/components/LevelTag'
 import { RoadShield } from '@/components/RoadShield'
 import { formatDuration } from '@/lib/format'
@@ -47,8 +47,7 @@ export default function MapView({ plan, heatmap }: MapViewProps) {
   const focusCheckpoint = useUi((s) => s.focusCheckpoint)
 
   const routeFeatures = useMemo(() => buildRouteFeatures(plan), [plan])
-  const selectedRoute = plan?.routes.find((r) => r.id === selectedId) ?? null
-  const checkpointFeatures = useMemo(() => buildCheckpointFeatures(selectedRoute), [selectedRoute])
+  const checkpointFeatures = useMemo(() => buildCheckpointFeatures(plan, selectedId), [plan, selectedId])
 
   // Frame the trip whenever a new plan arrives. A plan opened from a link can arrive before
   // the map exists, so wait for both (not for the map's tiles: the camera doesn't need them).
@@ -63,17 +62,23 @@ export default function MapView({ plan, heatmap }: MapViewProps) {
     const map = mapRef.current
     if (!map || !mapReady || !plan) return
     const { west, south, east, north } = plan.bounds
-    const narrow = map.getContainer().clientWidth < 640
+    // Leave room for the time slider (bottom) and the legend (top right, shown on windows
+    // 640 px and wider). Where the legend spans more than a third of the map, frame below it.
+    const width = map.getContainer().clientWidth
+    const legendShown = window.matchMedia('(min-width: 640px)').matches
+    const side = width < 640 ? 30 : 70
+    const padding = {
+      top: legendShown ? (width < 900 ? 190 : 90) : 50,
+      bottom: legendShown ? 170 : 150,
+      left: side,
+      right: side + 10,
+    }
     map.fitBounds(
       [
         [west, south],
         [east, north],
       ],
-      {
-        // Leave room for the legend (top right) and the time slider (bottom).
-        padding: narrow ? { top: 50, bottom: 150, left: 30, right: 40 } : { top: 90, bottom: 170, left: 70, right: 90 },
-        duration: framed.current ? 900 : 0,
-      },
+      { padding, duration: framed.current ? 900 : 0 },
     )
     framed.current = true
   }, [plan, mapReady])
@@ -100,30 +105,31 @@ export default function MapView({ plan, heatmap }: MapViewProps) {
     setLabelLayerId(layers.find((layer) => layer.type === 'symbol')?.id)
   }, [])
 
-  const onMouseMove = useCallback(
-    (event: MapLayerMouseEvent) => {
+  // Checkpoints of every route answer hover and click; the selected route's are drawn larger.
+  const checkpointAt = useCallback(
+    (event: MapLayerMouseEvent): HoverInfo | null => {
       const feature = event.features?.find((f) => f.layer.id === 'checkpoints')
-      if (feature && selectedRoute) {
-        const checkpoint = selectedRoute.checkpoints[Number(feature.properties.index)]
-        setHover(checkpoint ? { routeId: selectedRoute.id, checkpoint } : null)
-      } else {
-        setHover(null)
-      }
+      const route = feature && plan?.routes.find((r) => r.id === feature.properties.route)
+      const checkpoint = route?.checkpoints[Number(feature?.properties.index)]
+      return route && checkpoint ? { routeId: route.id, checkpoint } : null
     },
-    [selectedRoute],
+    [plan],
   )
+
+  const onMouseMove = useCallback((event: MapLayerMouseEvent) => setHover(checkpointAt(event)), [checkpointAt])
 
   const onClick = useCallback(
     (event: MapLayerMouseEvent) => {
-      const feature = event.features?.[0]
-      if (!feature) return
-      if (feature.layer.id === 'checkpoints' && selectedRoute) {
-        focusCheckpoint({ routeId: selectedRoute.id, index: Number(feature.properties.index) })
-      } else if (feature.properties.route) {
-        selectRoute(String(feature.properties.route))
+      const picked = checkpointAt(event)
+      if (picked) {
+        selectRoute(picked.routeId)
+        focusCheckpoint({ routeId: picked.routeId, index: picked.checkpoint.index })
+        return
       }
+      const route = event.features?.[0]?.properties.route
+      if (route) selectRoute(String(route))
     },
-    [selectRoute, focusCheckpoint, selectedRoute],
+    [checkpointAt, selectRoute, focusCheckpoint],
   )
 
   const popup = hover ?? focusedCheckpoint
@@ -195,16 +201,26 @@ export default function MapView({ plan, heatmap }: MapViewProps) {
         </Source>
       )}
 
-      {selectedRoute && (
+      {plan && (
         <Source id="checkpoints" type="geojson" data={checkpointFeatures}>
           <Layer
             id="checkpoints"
             type="circle"
+            layout={{ 'circle-sort-key': ['case', ['get', 'selected'], 1, 0] }}
             paint={{
-              'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 3.5, 8, 6],
+              'circle-radius': [
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                4,
+                ['case', ['get', 'selected'], 3.5, 2],
+                8,
+                ['case', ['get', 'selected'], 6, 3.5],
+              ],
               'circle-color': ['get', 'color'],
+              'circle-opacity': ['case', ['get', 'selected'], 1, 0.8],
               'circle-stroke-color': '#ffffff',
-              'circle-stroke-width': 1.5,
+              'circle-stroke-width': ['case', ['get', 'selected'], 1.5, 1],
             }}
           />
         </Source>
@@ -246,14 +262,21 @@ function buildRouteFeatures(plan: Plan | null): FeatureCollection<LineString> {
   return { type: 'FeatureCollection', features }
 }
 
-function buildCheckpointFeatures(route: PlanRoute | null): FeatureCollection<Point> {
+function buildCheckpointFeatures(plan: Plan | null, selectedId: string | null): FeatureCollection<Point> {
   return {
     type: 'FeatureCollection',
-    features: (route?.checkpoints ?? []).map((cp) => ({
-      type: 'Feature',
-      geometry: { type: 'Point', coordinates: [cp.lon, cp.lat] },
-      properties: { index: cp.index, color: riskColor(cp.level) },
-    })),
+    features: (plan?.routes ?? []).flatMap((route) =>
+      route.checkpoints.map((cp) => ({
+        type: 'Feature' as const,
+        geometry: { type: 'Point' as const, coordinates: [cp.lon, cp.lat] },
+        properties: {
+          route: route.id,
+          index: cp.index,
+          color: riskColor(cp.level),
+          selected: route.id === selectedId,
+        },
+      })),
+    ),
   }
 }
 

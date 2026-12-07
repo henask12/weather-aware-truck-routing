@@ -177,3 +177,19 @@ def test_timezone_lookup(client, weather):
     assert response.status_code == 200
     assert response.json()["timezone"] == "America/Denver"
     assert client.get("/api/timezone").status_code == 400
+
+
+def test_openapi_schema_documents_every_endpoint():
+    from drf_spectacular.generators import SchemaGenerator
+
+    paths = SchemaGenerator().get_schema(request=None, public=True)["paths"]
+    for path in (
+        "/api/plans",
+        "/api/plans/{plan_id}",
+        "/api/plans/{plan_id}/heatmap",
+        "/api/geocode",
+        "/api/timezone",
+        "/api/health",
+    ):
+        assert path in paths
+    assert {p["name"] for p in paths["/api/timezone"]["get"]["parameters"]} == {"lat", "lon"}

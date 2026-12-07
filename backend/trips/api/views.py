@@ -5,6 +5,7 @@ from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.core.cache import cache
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
@@ -59,7 +60,7 @@ class PlanCreateView(APIView):
 
     throttle_scope = "plans"
 
-    @extend_schema(request=PlanRequestSerializer, responses={201: dict})
+    @extend_schema(request=PlanRequestSerializer, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
         serializer = PlanRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -78,6 +79,7 @@ class PlanCreateView(APIView):
 class PlanDetailView(APIView):
     """A saved plan, exactly as it was computed."""
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, plan_id: str) -> Response:
         plan = get_object_or_404(Plan, id=plan_id)
         return Response(_plan_body(plan), headers={"Cache-Control": IMMUTABLE})
@@ -88,6 +90,7 @@ class PlanHeatmapView(APIView):
 
     throttle_scope = "plans"
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, plan_id: str) -> Response:
         plan = get_object_or_404(Plan, id=plan_id)
         if plan.heatmap is None:
@@ -103,7 +106,9 @@ class GeocodeView(APIView):
 
     throttle_scope = "geocode"
 
-    @extend_schema(parameters=[OpenApiParameter("q", str, required=True)])
+    @extend_schema(
+        parameters=[OpenApiParameter("q", str, required=True)], responses=OpenApiTypes.OBJECT
+    )
     def get(self, request: Request) -> Response:
         query = " ".join(request.query_params.get("q", "").split())
         if len(query) < 3:
@@ -129,7 +134,11 @@ class TimezoneView(APIView):
     throttle_scope = "geocode"
 
     @extend_schema(
-        parameters=[OpenApiParameter("lat", float, required=True), OpenApiParameter("lon", float)]
+        parameters=[
+            OpenApiParameter("lat", float, required=True),
+            OpenApiParameter("lon", float, required=True),
+        ],
+        responses=OpenApiTypes.OBJECT,
     )
     def get(self, request: Request) -> Response:
         try:

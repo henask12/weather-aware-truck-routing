@@ -112,8 +112,10 @@ south of the line still ends up on I-20), half as far if it was over 1.5x the fa
 found no road. The search stops as soon as it has 3 distinct routes within 1.5x the fastest
 time, or after 8 seconds (`ROUTE_ALTERNATIVES_WAIT_S`). Why parallel: on TomTom, one truck
 route takes about 1 s but the same request with alternatives takes 3-9 s, so waiting for
-alternatives first made plans slow. If the road network truly offers fewer than 3 routes, the
-app says so rather than inventing one.
+alternatives first made plans slow. If fewer than 3 distinct routes come within 1.5x, the
+quickest distinct route up to 2x the fastest time fills in, and the plan warns that it is much
+slower. If the road network truly offers fewer than 3 routes, the app says so rather than
+inventing one.
 
 The `Server-Timing` header on `POST /api/plans` records what happened to each request, e.g.:
 
@@ -130,8 +132,9 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
 - **Recommendation:** the route to take, why it beat each other route, and a warning when every
   route crosses No Travel. Each route row has a risk strip: the colour of every stretch, in
   order, so you can see where along the trip the danger is.
-- **Map (MapLibre):** routes coloured stretch by stretch by risk, the selected route's
-  checkpoints with ETA and conditions on hover, and route labels with road shields.
+- **Map (MapLibre):** routes coloured stretch by stretch by risk, every route's checkpoints
+  (the selected route's drawn larger) with ETA and conditions on hover, and route labels with
+  road shields, travel time and the recommended route marked.
 - **Time slider (0-48 h):** scrub or play. A truck marker on each route moves to where it would
   be at that hour, and the corridor heatmap shows risk for this load, sustained wind, or
   rain/snow at that hour, with a colour scale for each.
@@ -156,7 +159,7 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
 ## Deployment
 
 - **API:** Render, from `render.yaml` (Starter plan, so it never sleeps; free Key Value cache).
-  Set `ROUTING_API_KEY`, `DATABASE_URL` (Neon free tier) and `CSRF_TRUSTED_ORIGINS` in the
+  Set `ROUTING_API_KEY` and `DATABASE_URL` (Neon free tier, in the same region) in the
   dashboard.
 - **Frontend:** Vercel with root directory `frontend`. `frontend/vercel.json` rewrites `/api/*`
   to the Render service, so the browser talks to one origin.
@@ -183,7 +186,7 @@ frontend/src/
 ## Tests
 
 ```powershell
-cd backend; pytest          # 181 tests: domain rules, route search, API (no network)
+cd backend; pytest          # 184 tests: domain rules, route search, API (no network)
 cd frontend; npm test       # 32 tests: API client, time zones, geometry, heatmap, shields
 ```
 

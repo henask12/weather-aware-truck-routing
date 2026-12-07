@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -234,6 +235,20 @@ def test_tomtom_routes_request_and_parse():
     assert len(parsed.points) == 21
     assert parsed.spans == (Span(0, 1000), Span(10, 2000))
     assert parsed.road_names == ("I-80", "US-6")
+
+
+@respx.mock
+def test_the_api_key_in_request_urls_never_reaches_the_logs(caplog):
+    respx.get(url__startswith=f"{BASE_URL}/routing/1/calculateRoute/").mock(
+        return_value=httpx.Response(200, json=tomtom_payload())
+    )
+    caplog.set_level(logging.DEBUG)
+    run(
+        lambda c: TomTomProvider("secret-key-123").routes(
+            c, (40.0, -105.0), (40.0, -103.0), departure=DEPARTURE, gross_weight_kg=36000
+        )
+    )
+    assert "secret-key-123" not in caplog.text
 
 
 @respx.mock

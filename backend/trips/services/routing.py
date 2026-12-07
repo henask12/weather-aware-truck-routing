@@ -16,7 +16,8 @@ trips.domain.alternatives) and within 1.5x the fastest travel time.
 A corridor that misses is retried once on the same side: twice as far out if its route
 merged back onto one already kept (Dallas -> Atlanta: 12% south still lands on I-20), half as
 far if the route was too slow or there was no road. If the road network truly offers fewer
-than 3, the plan says so instead of inventing one.
+than 3 within 1.5x, the quickest distinct route up to 2x the fastest time fills in (the plan
+warns about it); beyond that the plan says how many it found instead of inventing one.
 """
 
 from __future__ import annotations
@@ -81,6 +82,7 @@ class RouteSearch:
     from_provider_alternatives: int  # kept routes from the provider's alternatives
     hit_deadline: bool  # stopped waiting with requests still running
     requests: tuple[RequestLog, ...] = ()
+    slower_fill_ins: int = 0  # of the kept routes, those over 1.5x the fastest time
 
     def describe(self) -> str:
         count = len(self.routes)
@@ -89,6 +91,8 @@ class RouteSearch:
             parts.append(f"{self.from_corridors} from corridors")
         if self.from_provider_alternatives:
             parts.append(f"{self.from_provider_alternatives} provider alternatives")
+        if self.slower_fill_ins:
+            parts.append(f"{self.slower_fill_ins} slower than 1.5x")
         if self.hit_deadline:
             parts.append("stopped waiting at the deadline")
         return ", ".join(parts)
@@ -120,6 +124,9 @@ def _result(task: asyncio.Task, log: RequestLog) -> list[CandidateRoute]:
 # A missed corridor is retried once: further out if it merged into a kept route, closer in if
 # it was too slow or found no road.
 WIDER, NARROWER = 2.0, 0.5
+# Routes over 1.5x the fastest time are held back, and the quickest distinct one up to 2x
+# fills in only when no closer route makes three.
+FILL_IN_DURATION_RATIO = 2.0
 RETRY_SCALE = {"too similar": WIDER, "over 1.5x time": NARROWER, "no route": NARROWER}
 
 
@@ -174,7 +181,9 @@ async def fetch_routes(
         fastest = _candidates(await fastest_task)[0]
         logs["fastest"].outcomes.append("kept")
         keep = [fastest]
-        counts = {"corridors": 0, "alternatives": 0}
+        counts = {"corridors": 0, "alternatives": 0, "slower": 0}
+        # Distinct routes over the time budget, with where their outcome was logged.
+        reserve: list[tuple[CandidateRoute, RequestLog, int]] = []
 
         def consider(candidates: list[CandidateRoute], log: RequestLog) -> None:
             kept = [route.footprint for route in keep]
@@ -184,6 +193,9 @@ async def fetch_routes(
                     log.outcomes.append("not needed")
                 elif not within_time_budget(candidate.timeline, fastest.timeline.duration_s):
                     log.outcomes.append("over 1.5x time")
+                    limit = fastest.timeline.duration_s * FILL_IN_DURATION_RATIO
+                    if candidate.timeline.duration_s <= limit:
+                        reserve.append((candidate, log, len(log.outcomes) - 1))
                 elif not is_distinct(candidate.footprint, [route.footprint for route in keep]):
                     log.outcomes.append("too similar")
                 else:
@@ -212,6 +224,16 @@ async def fetch_routes(
                     name = f"{side} {'wider' if scale > 1 else 'narrower'}"
                     pending.add(start(name, alternatives=0, via=corridor(side, scale)))
         hit_deadline = bool(pending) and len(keep) < TARGET_ROUTES
+
+        # Still short of 3: fill in with the quickest distinct slower routes.
+        for candidate, log, at in sorted(reserve, key=lambda r: r[0].timeline.duration_s):
+            if len(keep) >= TARGET_ROUTES:
+                break
+            if is_distinct(candidate.footprint, [route.footprint for route in keep]):
+                keep.append(candidate)
+                log.outcomes[at] = "kept, over 1.5x time"
+                counts["slower"] += 1
+                counts["alternatives" if log.name == "alternatives" else "corridors"] += 1
     finally:
         # Don't leave requests running after the plan is decided (or has failed).
         for task in tasks:
@@ -229,6 +251,7 @@ async def fetch_routes(
         from_provider_alternatives=counts["alternatives"],
         hit_deadline=hit_deadline,
         requests=tuple(logs.values()),
+        slower_fill_ins=counts["slower"],
     )
     logger.info("route search: %s (%s)", search.describe(), search.details())
     return search
