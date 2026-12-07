@@ -8,7 +8,9 @@ Built with Django 5.2 + Django REST Framework and React 19 + MUI v9 + MapLibre.
 **Live app:** https://frontend-red-zeta-92.vercel.app
 (API: https://weather-aware-truck-routing-sqgj.onrender.com/api/health)
 
-A good first look, a storm that changes the pick: [Salt Lake City to Denver, 45,000 lb, leaving 2 AM Wed Dec 9](https://frontend-red-zeta-92.vercel.app/?plan=48c0f2f3-be36-4c56-8c27-a783389f8827).
+**Walkthrough (5 min):** https://www.loom.com/share/b5905a44b26c4125b82ee746ecfed381
+
+A good first look, a storm that changes the pick: [Salt Lake City to Denver, 45,000 lb, leaving 2 AM Wed Dec 9](https://frontend-red-zeta-92.vercel.app/?plan=3109f245-627a-4b55-863e-10482220377b).
 Press **Worst weather** on the time slider.
 
 ## Quick start
