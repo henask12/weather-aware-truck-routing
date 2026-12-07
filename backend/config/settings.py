@@ -77,6 +77,13 @@ REST_FRAMEWORK = {
     + (["rest_framework.renderers.BrowsableAPIRenderer"] if DEBUG else []),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "UNAUTHENTICATED_USER": None,
+    "EXCEPTION_HANDLER": "trips.api.errors.exception_handler",
+    # Protects the shared weather/routing quotas from a runaway client.
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {
+        "plans": os.getenv("THROTTLE_PLANS", "20/min"),
+        "geocode": os.getenv("THROTTLE_GEOCODE", "120/min"),
+    },
 }
 
 SPECTACULAR_SETTINGS = {
@@ -88,6 +95,12 @@ SPECTACULAR_SETTINGS = {
 # Routing provider ("here" or "tomtom") and its key. Read by trips.providers.
 ROUTING_PROVIDER = os.getenv("ROUTING_PROVIDER", "here").strip().lower()
 ROUTING_API_KEY = os.getenv("ROUTING_API_KEY", "")
+# Longest wait for the optional route requests (detour corridors, provider alternatives).
+ROUTE_ALTERNATIVES_WAIT_S = float(os.getenv("ROUTE_ALTERNATIVES_WAIT_S", "4.0"))
+
+# Weather. A paid Open-Meteo plan uses https://customer-api.open-meteo.com/v1/forecast + a key.
+OPEN_METEO_URL = os.getenv("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")
+OPEN_METEO_API_KEY = os.getenv("OPEN_METEO_API_KEY", "")
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"

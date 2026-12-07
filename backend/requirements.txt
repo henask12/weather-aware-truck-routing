@@ -8,5 +8,7 @@ redis>=5.0,<7
 httpx>=0.28,<1
 tenacity>=9.0,<10
 shapely>=2.0,<3
+numpy>=1.26,<3
+tzdata>=2024.1
 gunicorn>=23,<24
 uvicorn>=0.30,<1
