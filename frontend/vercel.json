@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://weather-truck-routing-api.onrender.com/api/:path*"
+      "destination": "https://weather-aware-truck-routing-sqgj.onrender.com/api/:path*"
     },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
