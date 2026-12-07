@@ -1,13 +1,12 @@
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import Autocomplete from '@mui/material/Autocomplete'
+import { useEffect, useState } from 'react'
 import { geocode } from '@/api/client'
 import type { Place } from '@/api/types'
-import { Input } from '@/components/ui/input'
-import { cn } from '@/lib/utils'
+import { Field } from '@/components/Field'
 
 interface PlaceInputProps {
   id: string
   label: string
-  placeholder: string
   value: Place | null
   onChange: (place: Place | null) => void
   invalid?: boolean
@@ -15,20 +14,14 @@ interface PlaceInputProps {
 
 type Status = 'idle' | 'loading' | 'empty' | 'error'
 
-/** Accessible combobox: type 3+ characters, pick with the mouse or arrow keys and Enter. */
-export function PlaceInput({ id, label, placeholder, value, onChange, invalid }: PlaceInputProps) {
+const samePlace = (a: Place, b: Place) => a.lat === b.lat && a.lon === b.lon && a.label === b.label
+
+/** Place search: type 3+ characters, pick a suggestion with the mouse or arrow keys and Enter.
+ * Only a picked suggestion counts; leaving the box restores the last pick. */
+export function PlaceInput({ id, label, value, onChange, invalid }: PlaceInputProps) {
   const [text, setText] = useState(value?.label ?? '')
   const [results, setResults] = useState<Place[]>([])
-  const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(-1)
   const [status, setStatus] = useState<Status>('idle')
-
-  // Follow outside changes (swap, examples, a loaded plan) by adjusting state during render.
-  const [shownValue, setShownValue] = useState(value)
-  if (value !== shownValue) {
-    setShownValue(value)
-    setText(value?.label ?? '')
-  }
 
   const query = text.trim()
   const searching = query.length >= 3 && query !== value?.label
@@ -41,7 +34,6 @@ export function PlaceInput({ id, label, placeholder, value, onChange, invalid }:
       try {
         const found = await geocode(query, controller.signal)
         setResults(found)
-        setActive(found.length ? 0 : -1)
         setStatus(found.length ? 'idle' : 'empty')
       } catch (error) {
         if ((error as Error).name !== 'AbortError') setStatus('error')
@@ -53,87 +45,47 @@ export function PlaceInput({ id, label, placeholder, value, onChange, invalid }:
     }
   }, [query, searching])
 
-  function choose(place: Place) {
-    onChange(place)
-    setResults([])
-    setOpen(false)
-  }
+  // The current pick stays among the options (MUI expects it there) but only shows while
+  // the box still holds its name; while typing, the list is the search results.
+  const options = value && !results.some((r) => samePlace(r, value)) ? [value, ...results] : results
+  const message =
+    query.length < 3
+      ? 'Type 3 or more characters'
+      : status === 'empty'
+        ? 'No matching places. Try a city name or a fuller address.'
+        : status === 'error'
+          ? 'Place search is unavailable right now.'
+          : 'Searching…'
 
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (!visibleResults.length) return
-    if (event.key === 'ArrowDown') {
-      event.preventDefault()
-      setOpen(true)
-      setActive((i) => (i + 1) % visibleResults.length)
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault()
-      setActive((i) => (i - 1 + visibleResults.length) % visibleResults.length)
-    } else if (event.key === 'Enter' && open && active >= 0) {
-      event.preventDefault()
-      choose(visibleResults[active])
-    } else if (event.key === 'Escape') {
-      setOpen(false)
-    }
-  }
-
-  const listId = `${id}-options`
-  const visibleResults = searching ? results : []
-  const showList = open && visibleResults.length > 0
   return (
-    <div className="relative">
-      <label htmlFor={id} className="mb-1 block text-sm font-semibold">
-        {label}
-      </label>
-      <Input
-        id={id}
-        role="combobox"
-        aria-expanded={showList}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={showList && active >= 0 ? `${id}-option-${active}` : undefined}
-        aria-invalid={invalid || undefined}
-        autoComplete="off"
-        spellCheck={false}
-        placeholder={placeholder}
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value)
-          setOpen(true)
-          if (value) onChange(null)
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={onKeyDown}
-      />
-      {showList && (
-        <ul
-          id={listId}
-          role="listbox"
-          className="absolute z-30 mt-1 w-full overflow-hidden rounded-md border border-border bg-background py-1 shadow-lg"
-        >
-          {visibleResults.map((place, index) => (
-            <li
-              key={`${place.lat},${place.lon},${place.label}`}
-              id={`${id}-option-${index}`}
-              role="option"
-              aria-selected={index === active}
-              className={cn('cursor-pointer px-3 py-2 text-sm', index === active && 'bg-muted')}
-              onMouseDown={(event) => {
-                event.preventDefault()
-                choose(place)
-              }}
-              onMouseEnter={() => setActive(index)}
-            >
-              {place.label}
-            </li>
-          ))}
-        </ul>
+    <Autocomplete
+      id={id}
+      options={options}
+      value={value}
+      onChange={(_, place) => onChange(place)}
+      inputValue={text}
+      onInputChange={(_, next) => setText(next)}
+      filterOptions={() => (searching ? results : value ? [value] : [])}
+      getOptionLabel={(place) => place.label}
+      isOptionEqualToValue={samePlace}
+      getOptionKey={(place) => `${place.lat},${place.lon},${place.label}`}
+      loading={searching && status === 'loading'}
+      loadingText="Searching…"
+      noOptionsText={message}
+      autoHighlight
+      forcePopupIcon={false}
+      handleHomeEndKeys={false}
+      size="small"
+      renderInput={(params) => (
+        <Field
+          {...params}
+          id={params.id}
+          label={label}
+          placeholder="City or address"
+          error={invalid}
+          slotProps={{ ...params.slotProps, htmlInput: { ...params.slotProps.htmlInput, spellCheck: false } }}
+        />
       )}
-      <p className="mt-1 min-h-4 text-xs text-muted-foreground" aria-live="polite">
-        {searching && status === 'loading' && 'Searching…'}
-        {searching && status === 'empty' && 'No matching places. Try a city name or a fuller address.'}
-        {searching && status === 'error' && 'Place search is unavailable right now.'}
-      </p>
-    </div>
+    />
   )
 }

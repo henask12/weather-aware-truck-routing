@@ -12,9 +12,16 @@ class Plan(models.Model):
     request = models.JSONField()
     result = models.JSONField()
     heatmap = models.JSONField(null=True, blank=True)
+    # A few hundred bytes per plan for the Insights page, so stats never load the 90 KB result.
+    summary = models.JSONField(null=True, blank=True)
+    # The optional AI trip briefing, written once on request: {"text", "model", "created_at"}.
+    briefing = models.JSONField(null=True, blank=True)
+    # The best route for each departure hour over the next day, computed once on request.
+    departures = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ("-created_at",)
+        indexes = (models.Index(fields=("created_at",), name="plan_created_at"),)
 
     def __str__(self) -> str:
         origin = self.request.get("origin", {}).get("label", "?")

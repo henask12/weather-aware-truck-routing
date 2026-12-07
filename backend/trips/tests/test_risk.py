@@ -1,7 +1,9 @@
 import pytest
 
 from trips.domain.risk import (
+    DEFAULT_RULES,
     RiskLevel,
+    RiskRules,
     WeatherSample,
     apply_load_rules,
     assess,
@@ -140,3 +142,50 @@ def test_reason_for_calm_weather():
 def test_gusts_are_shown_but_not_classified():
     result = assess(WeatherSample(wind_mph=10, rain_in_hr=0, snow_in_hr=0, gust_mph=60), 50_000)
     assert result.level == L
+
+
+# --- configurable rules -----------------------------------------------------------------------
+
+
+def test_default_rules_are_the_briefs():
+    assert DEFAULT_RULES.wind_mph == (25, 35, 45, 55)
+    assert DEFAULT_RULES.rain_in_hr == (0.10, 0.25, 0.50, 1.00)
+    assert DEFAULT_RULES.snow_in_hr == (0.5, 1.0, 2.0, 3.0)
+    assert (DEFAULT_RULES.load_no_travel_lb, DEFAULT_RULES.load_severe_lb) == (30_000, 40_000)
+
+
+def test_custom_rules_change_the_classification_and_keep_the_edge_semantics():
+    rules = RiskRules.from_mapping(
+        {"wind_mph": [20, 30, 40, 50], "rain_in_hr": [0.1, 0.2, 0.3, 0.4]}
+    )
+    assert classify_wind(50, rules) == RiskLevel.NO_TRAVEL  # wind No Travel stays inclusive
+    assert classify_wind(49.9, rules) == RiskLevel.SEVERE
+    assert classify_rain(0.4, rules) == RiskLevel.SEVERE  # rain No Travel stays exclusive
+    assert classify_rain(0.41, rules) == RiskLevel.NO_TRAVEL
+    assert classify_wind(50) == RiskLevel.SEVERE  # the defaults are untouched
+
+
+def test_custom_load_limits():
+    rules = RiskRules.from_mapping({"load_severe_lb": 20_000})
+    assert apply_load_rules(RiskLevel.HIGH, 25_000, rules) == RiskLevel.SEVERE
+    assert apply_load_rules(RiskLevel.HIGH, 25_000) == RiskLevel.HIGH
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"wind_mph": [25, 35, 30, 55]},  # not increasing
+        {"snow_in_hr": [0.5, 1, 2]},  # three edges
+        {"rain_in_hr": [0, 0.25, 0.5, 1]},  # not positive
+        {"load_severe_lb": -1},
+        {"ranking": ["duration", "avg_risk"]},  # not every criterion
+        {"wind": [25, 35, 45, 55]},  # unknown key
+    ],
+)
+def test_invalid_rules_are_rejected(bad):
+    with pytest.raises(ValueError):
+        RiskRules.from_mapping(bad)
+
+
+def test_rules_round_trip_through_json_shape():
+    assert RiskRules.from_mapping(DEFAULT_RULES.as_dict()) == DEFAULT_RULES

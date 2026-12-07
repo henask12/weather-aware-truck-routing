@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from time import perf_counter
+from time import perf_counter, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -12,9 +13,10 @@ import httpx
 
 from trips.domain.alternatives import MAX_DURATION_RATIO
 from trips.domain.corridor import corridor_grid
+from trips.domain.departures import OPTION_HOURS, RouteSchedule, departure_options
 from trips.domain.heatmap import FRAME_COUNT, build_frames
 from trips.domain.ranking import RankedRoute, covered_miles, rank_routes, summarize_route
-from trips.domain.risk import RiskLevel, assess
+from trips.domain.risk import RiskLevel, RiskRules, assess
 from trips.domain.sampling import RouteTimeline, place_checkpoints
 from trips.domain.units import lb_to_kg, meters_to_miles
 from trips.domain.weather_time import floor_hour, sample_at
@@ -22,6 +24,7 @@ from trips.providers.base import Place, RoutingProvider
 from trips.providers.openmeteo import OpenMeteoProvider
 
 from .routing import RouteSearch, fetch_routes
+from .rules import current_rules
 from .weather import hourly_for_points, snap, weather_window
 
 ROUTE_IDS = "ABC"
@@ -40,6 +43,10 @@ class PlanRequest:
     timezone: str  # IANA name the user entered the departure in
     load_lb: float
     interval_mi: int
+
+
+# Furthest departure the API accepts; departure options stop there too.
+MAX_DAYS_AHEAD = 5
 
 
 class Timer:
@@ -81,10 +88,27 @@ def _level_key(level: RiskLevel | None) -> str | None:
     return None if level is None else level.key
 
 
+Progress = Callable[[dict[str, Any]], None]
+
+
+def _no_progress(event: dict[str, Any]) -> None:
+    return None
+
+
 async def create_plan(
-    request: PlanRequest, routing: RoutingProvider, weather: OpenMeteoProvider
+    request: PlanRequest,
+    routing: RoutingProvider,
+    weather: OpenMeteoProvider,
+    rules: RiskRules | None = None,
+    progress: Progress = _no_progress,
 ) -> tuple[dict[str, Any], dict[str, tuple[float, str]]]:
-    """The plan as JSON-ready data, and how long each stage took (ms, description)."""
+    """The plan as JSON-ready data, and how long each stage took (ms, description).
+
+    `progress` hears about each stage as it starts ({"stage": ..., "message": ...}), so the
+    page can show what is happening instead of one spinner.
+    """
+    rules = rules or current_rules()
+    progress({"stage": "routing", "message": "Finding truck routes"})
     timer = Timer()
     departure = request.departure.timestamp()
     origin = (request.origin.lat, request.origin.lon)
@@ -102,6 +126,11 @@ async def create_plan(
         )
         candidates = search.routes
         started = timer.lap("routing", started, f"{search.describe()} | {search.details()}")
+        roads = [c.road_names[0] for c in candidates if c.road_names]
+        found = f"Found {len(candidates)} route{'s' if len(candidates) != 1 else ''}"
+        if roads:
+            found += f" ({', '.join(roads)})"
+        progress({"stage": "routes", "message": found})
 
         planned = [
             (
@@ -112,11 +141,19 @@ async def create_plan(
             for route_id, candidate in zip(ROUTE_IDS, candidates, strict=False)
         ]
         all_checkpoints = [cp for _, _, checkpoints in planned for cp in checkpoints]
+        progress(
+            {
+                "stage": "weather",
+                "message": f"Checking the forecast at {len(all_checkpoints)} checkpoints, "
+                "each for the hour the truck gets there",
+            }
+        )
         start, hours = weather_window(departure, max(cp.eta for cp in all_checkpoints))
         forecasts = await hourly_for_points(
             weather, client, [(cp.lat, cp.lon) for cp in all_checkpoints], start, hours
         )
         started = timer.lap("weather", started)
+        progress({"stage": "scoring", "message": "Scoring risk and ranking the routes"})
 
     routes_payload: dict[str, dict[str, Any]] = {}
     risks = []
@@ -146,7 +183,7 @@ async def create_plan(
                 entry.update(wind_level=None, rain_level=None, snow_level=None)
                 entry["load_rule_applied"] = False
             else:
-                assessment = assess(sample, request.load_lb)
+                assessment = assess(sample, request.load_lb, rules)
                 levels.append(assessment.level)
                 entry.update(
                     level=assessment.level.key,
@@ -181,7 +218,7 @@ async def create_plan(
             "path": _path(timeline),
         }
 
-    ranking = rank_routes(risks)
+    ranking = rank_routes(risks, rules.ranking)
     ranked: RankedRoute
     for ranked in ranking.routes:
         routes_payload[ranked.risk.route_id].update(
@@ -222,6 +259,7 @@ async def create_plan(
             "interval_mi": request.interval_mi,
         },
         "departure": round(departure),
+        "rules": rules.as_dict(),  # what this plan was scored with, for the UI and the heatmap
         "recommended_route_id": ranking.routes[0].risk.route_id,
         "no_safe_route": ranking.no_safe_route,
         "warnings": warnings,
@@ -240,6 +278,7 @@ async def build_heatmap(
     result: dict[str, Any], load_lb: float, weather: OpenMeteoProvider
 ) -> dict[str, Any]:
     """Hourly risk and conditions across the trip corridor, hours 0-48 after departure."""
+    rules = RiskRules.from_mapping(result.get("rules"))  # plans saved before rules: defaults
     routes = [[(lat, lon) for lon, lat in r["path"]["coordinates"]] for r in result["routes"]]
     grid = corridor_grid(routes)
     start = floor_hour(result["departure"])
@@ -258,5 +297,62 @@ async def build_heatmap(
         "indices": list(grid.indices),
         "cell_km": round(grid.cell_km, 1),
         "departure": result["departure"],
-        **build_frames(series, start, load_lb),
+        **build_frames(series, start, load_lb, rules=rules),
+    }
+
+
+async def build_departures(
+    result: dict[str, Any], weather: OpenMeteoProvider
+) -> list[dict[str, Any]]:
+    """The best route for each whole-hour departure over the next day (see
+    trips.domain.departures), from the plan's own checkpoints.
+
+    Separate from planning on purpose: it needs forecasts up to a day past the last
+    arrival, and Open-Meteo takes several times longer for that window, so it loads after
+    the plan, like the heatmap, instead of slowing every plan down.
+    """
+    rules = RiskRules.from_mapping(result.get("rules"))
+    load_lb = result["request"]["load_lb"]
+    departure = result["departure"]
+    routes = result["routes"]
+    points = [(cp["lat"], cp["lon"]) for r in routes for cp in r["checkpoints"]]
+    last_eta = max(cp["eta"] for r in routes for cp in r["checkpoints"])
+    start, hours = weather_window(departure, last_eta + OPTION_HOURS * 3600)
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        forecasts = await hourly_for_points(weather, client, points, start, hours)
+    schedules = [
+        RouteSchedule(
+            route_id=r["id"],
+            distance_mi=r["distance_mi"],
+            duration_s=r["duration_s"],
+            miles=[cp["mile"] for cp in r["checkpoints"]],
+            etas=[cp["eta"] for cp in r["checkpoints"]],
+            series=[forecasts.get(snap((cp["lat"], cp["lon"]))) for cp in r["checkpoints"]],
+        )
+        for r in sorted(routes, key=lambda r: r["id"])
+    ]
+    return departure_options(
+        schedules, departure, load_lb, rules, latest=time() + MAX_DAYS_AHEAD * 86400
+    )
+
+
+def summarize_plan(result: dict[str, Any], stage_ms: dict[str, float] | None) -> dict[str, Any]:
+    """The small record the Insights page aggregates (see trips.services.stats)."""
+    routes = result["routes"]
+    by_id = {route["id"]: route for route in routes}
+    recommended = by_id[result["recommended_route_id"]]
+    fastest = min(routes, key=lambda route: route["duration_s"])
+    return {
+        "origin": result["request"]["origin"]["label"],
+        "destination": result["request"]["destination"]["label"],
+        "load_lb": result["request"]["load_lb"],
+        "routes": len(routes),
+        "recommended": recommended["id"],
+        "fastest": fastest["id"],
+        # The heart of the app: how often the forecast changed which route to take.
+        "weather_changed_pick": recommended["id"] != fastest["id"],
+        "worst_level": recommended["worst_level"],
+        "no_safe_route": result["no_safe_route"],
+        "load_rule": any(cp["load_rule_applied"] for r in routes for cp in r["checkpoints"]),
+        "ms": {name: round(ms) for name, ms in (stage_ms or {}).items()},
     }

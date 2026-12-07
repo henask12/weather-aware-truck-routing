@@ -1,6 +1,8 @@
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Stack from '@mui/material/Stack'
 import { Pencil, Plus } from 'lucide-react'
 import type { PlanInput } from '@/api/types'
-import { Button } from '@/components/ui/button'
 
 interface TripSummaryProps {
   trip: PlanInput
@@ -8,31 +10,47 @@ interface TripSummaryProps {
   onNew: () => void
 }
 
+const visuallyHidden = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' } as const
+
 /** The open plan's trip, compact, so the results start near the top. The markers match the map's. */
 export function TripSummary({ trip, onEdit, onNew }: TripSummaryProps) {
   return (
-    <section aria-label="Trip" className="flex items-start gap-3">
-      <ol className="relative min-w-0 flex-1 space-y-2 pt-1 text-sm font-semibold">
-        <span className="absolute top-4 bottom-3 left-[7px] w-0.5 bg-border" aria-hidden />
-        <li className="relative flex items-center gap-3">
-          <span className="size-4 shrink-0 rounded-full border-[3px] border-ink bg-background" aria-hidden />
-          <span className="sr-only">From </span>
-          <span className="truncate">{trip.origin.label}</span>
-        </li>
-        <li className="relative flex items-center gap-3">
-          <span className="mx-0.5 size-3 shrink-0 rounded-[2px] bg-ink" aria-hidden />
-          <span className="sr-only">To </span>
-          <span className="truncate">{trip.destination.label}</span>
-        </li>
-      </ol>
-      <div className="flex shrink-0 flex-col gap-1.5">
-        <Button variant="outline" size="sm" onClick={onEdit}>
-          <Pencil /> Edit trip
+    <Stack component="section" aria-label="Trip" direction="row" spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+      <Box
+        component="ol"
+        sx={{ position: 'relative', flex: 1, minWidth: 0, m: 0, p: 0, pt: 0.5, listStyle: 'none', typography: 'body2', fontWeight: 600 }}
+      >
+        <Box aria-hidden sx={{ position: 'absolute', top: 18, bottom: 14, left: 7, width: 2, bgcolor: 'divider' }} />
+        <Stack component="li" direction="row" spacing={1.5} sx={{ position: 'relative', alignItems: 'center' }}>
+          <Box
+            aria-hidden
+            sx={{ width: 16, height: 16, flexShrink: 0, borderRadius: '50%', border: 3, borderColor: 'ink', bgcolor: 'background.default' }}
+          />
+          <Box component="span" sx={visuallyHidden}>
+            From{' '}
+          </Box>
+          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {trip.origin.label}
+          </Box>
+        </Stack>
+        <Stack component="li" direction="row" spacing={1.5} sx={{ position: 'relative', alignItems: 'center', mt: 1 }}>
+          <Box aria-hidden sx={{ width: 12, height: 12, mx: '2px', flexShrink: 0, borderRadius: '2px', bgcolor: 'ink' }} />
+          <Box component="span" sx={visuallyHidden}>
+            To{' '}
+          </Box>
+          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {trip.destination.label}
+          </Box>
+        </Stack>
+      </Box>
+      <Stack spacing={0.75} sx={{ flexShrink: 0 }}>
+        <Button variant="outlined" size="small" startIcon={<Pencil size={15} />} onClick={onEdit}>
+          Edit trip
         </Button>
-        <Button variant="outline" size="sm" onClick={onNew}>
-          <Plus /> New trip
+        <Button variant="outlined" size="small" startIcon={<Plus size={15} />} onClick={onNew}>
+          New trip
         </Button>
-      </div>
-    </section>
+      </Stack>
+    </Stack>
   )
 }

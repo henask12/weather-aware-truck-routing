@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Heatmap } from '@/api/types'
-import { decodeHeatmap, framePosition, ramp, renderFrame, riskStop } from './heatmap'
+import { decodeHeatmap, DEFAULT_SCALE_RULES, framePosition, legendScales, ramp, renderFrame, riskStop } from './heatmap'
 
 const b64 = (bytes: number[]) => Buffer.from(bytes).toString('base64')
 const b64u16 = (values: number[]) => {
@@ -52,8 +52,9 @@ describe('renderFrame', () => {
     const out = new Uint8ClampedArray(3 * 2 * 4)
     renderFrame(data, 'risk', 0, out)
     expect(pixel(out, 0)).toEqual([0, 0, 0, 0])
-    expect(pixel(out, 1)).toEqual(riskStop(0)) // Low: tinted, so the corridor shows
-    expect(pixel(out, 1)[3]).toBeGreaterThanOrEqual(90)
+    expect(pixel(out, 1)).toEqual(riskStop(0)) // Low: a faint tint, so the corridor shows
+    expect(pixel(out, 1)[3]).toBeGreaterThan(0)
+    expect(pixel(out, 1)[3]).toBeLessThan(riskStop(1)[3] / 3) // hazards stand out against calm
     expect(pixel(out, 4)).toEqual(riskStop(4)) // No Travel
   })
 
@@ -83,6 +84,16 @@ describe('themes', () => {
     renderFrame(data, 'risk', 0, out, 'dark')
     expect(pixel(out, 4)).toEqual(riskStop(4, 'dark'))
     expect(riskStop(4, 'dark')).not.toEqual(riskStop(4, 'light'))
+  })
+})
+
+describe('rules', () => {
+  it('keys the wind scale to the thresholds a plan was scored with', () => {
+    const [defaults] = legendScales('wind', 'light')
+    expect(defaults.stops.slice(2).map(([value]) => value)).toEqual([...DEFAULT_SCALE_RULES.wind_mph])
+    const custom = { ...DEFAULT_SCALE_RULES, wind_mph: [20, 30, 40, 50] as const }
+    const [scale] = legendScales('wind', 'light', custom)
+    expect(scale.stops.slice(2).map(([value]) => value)).toEqual([20, 30, 40, 50])
   })
 })
 

@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .risk import assess
+from .risk import DEFAULT_RULES, RiskRules, assess
 from .weather_time import HOUR, HourlySeries, sample_at
 
 FRAME_COUNT = 49  # hours 0..48
@@ -28,6 +28,7 @@ def build_frames(
     start: int,
     load_lb: float,
     frame_count: int = FRAME_COUNT,
+    rules: RiskRules = DEFAULT_RULES,
 ) -> dict[str, object]:
     """`series[i]` is the forecast for corridor cell i; frame f shows conditions at start + f h."""
     cells = len(series)
@@ -44,7 +45,7 @@ def build_frames(
             if sample is None:
                 continue
             k = frame * cells + cell
-            risk[k] = int(assess(sample, load_lb).level)
+            risk[k] = int(assess(sample, load_lb, rules).level)
             wind[k] = min(round(sample.wind_mph), UNKNOWN_U8 - 1)
             rain[k] = min(round(sample.rain_in_hr * 1000), UNKNOWN_U16 - 1)
             snow[k] = min(round(sample.snow_in_hr * 1000), UNKNOWN_U16 - 1)

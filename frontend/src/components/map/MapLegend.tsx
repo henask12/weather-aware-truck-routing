@@ -1,122 +1,148 @@
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import IconButton from '@mui/material/IconButton'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
+import ToggleButton from '@mui/material/ToggleButton'
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
+import Typography from '@mui/material/Typography'
 import { Layers, Minimize2 } from 'lucide-react'
 import { useId, useState } from 'react'
-import { Button } from '@/components/ui/button'
-import { Segmented } from '@/components/ui/segmented'
-import { legendScales, scaleGradient, type HeatLayer, type LegendScale } from '@/lib/heatmap'
-import { RISK_LEVELS, RISK_LABEL, riskVar } from '@/lib/risk'
-import { useTheme } from '@/lib/theme'
+import type { RiskRules } from '@/api/types'
+import { DEFAULT_SCALE_RULES, legendScales, scaleGradient, type HeatLayer, type LegendScale } from '@/lib/heatmap'
+import { RISK_LABEL, RISK_LEVELS, riskVar } from '@/lib/risk'
+import { useResolvedTheme } from '@/lib/theme'
 import { useUi } from '@/state/store'
+import { floating } from '@/theme'
 
 // Open by default on wide windows (1100 px and up, where it covers under 40% of the map);
 // elsewhere it starts as a small button so the map stays visible.
 export const LEGEND_OPEN_QUERY = '(min-width: 1100px)'
 
-export function MapLegend({ hasHeatmap }: { hasHeatmap: boolean }) {
+const LAYERS: { value: HeatLayer | 'off'; label: string }[] = [
+  { value: 'risk', label: 'Risk' },
+  { value: 'wind', label: 'Wind' },
+  { value: 'precip', label: 'Rain/snow' },
+  { value: 'off', label: 'Off' },
+]
+
+/** `rules`: the thresholds the plan was scored with, so the scale labels match its levels. */
+export function MapLegend({ hasHeatmap, rules }: { hasHeatmap: boolean; rules?: RiskRules }) {
   const layer = useUi((s) => s.heatLayer)
   const setLayer = useUi((s) => s.setHeatLayer)
-  const theme = useTheme((s) => s.theme)
+  const theme = useResolvedTheme()
   const [open, setOpen] = useState(() => window.matchMedia(LEGEND_OPEN_QUERY).matches)
   const panelId = useId()
 
   if (!open) {
     return (
       <Button
-        variant="outline"
-        size="sm"
-        className="bg-background/95 shadow-lg backdrop-blur"
+        variant="outlined"
+        size="small"
+        startIcon={<Layers size={15} />}
         aria-expanded={false}
         aria-controls={panelId}
         onClick={() => setOpen(true)}
+        sx={{ ...floating, color: 'text.primary', borderColor: 'divider' }}
       >
-        <Layers /> Legend
+        Legend
       </Button>
     )
   }
   return (
-    <div
-      id={panelId}
-      className="w-64 space-y-3 rounded-lg border border-border bg-background/95 p-3 text-xs shadow-lg backdrop-blur"
-    >
-      <div className="-mt-1 -mb-1 flex items-center justify-between">
-        <span className="font-semibold">Risk levels</span>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="-mr-1.5 size-7"
-          aria-label="Hide legend"
-          aria-expanded
-          aria-controls={panelId}
-          onClick={() => setOpen(false)}
-        >
-          <Minimize2 />
-        </Button>
-      </div>
-      <ul className="grid grid-cols-2 gap-x-3 gap-y-1" aria-label="Risk levels">
+    <Paper id={panelId} variant="outlined" sx={{ ...floating, width: 256, p: 1.5, typography: 'caption' }}>
+      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mt: -0.5, mb: 0.5 }}>
+        <Typography variant="caption" sx={{ fontWeight: 600 }}>
+          Risk levels
+        </Typography>
+        <IconButton size="small" aria-label="Hide legend" aria-expanded aria-controls={panelId} onClick={() => setOpen(false)} sx={{ mr: -0.75 }}>
+          <Minimize2 size={15} />
+        </IconButton>
+      </Stack>
+      <Box
+        component="ul"
+        aria-label="Risk levels"
+        sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 1.5, rowGap: 0.5 }}
+      >
         {RISK_LEVELS.map((level) => (
-          <li key={level} className="flex items-center gap-1.5">
-            <span className="h-1.5 w-4 rounded-full" style={{ background: riskVar(level) }} aria-hidden />
-            {RISK_LABEL[level]}
-          </li>
+          <Swatch key={level} color={riskVar(level)} label={RISK_LABEL[level]} />
         ))}
-        <li className="flex items-center gap-1.5">
-          <span className="h-1.5 w-4 rounded-full" style={{ background: riskVar(null) }} aria-hidden />
-          No forecast
-        </li>
-      </ul>
+        <Swatch color={riskVar(null)} label="No forecast" />
+      </Box>
+
       {hasHeatmap && (
-        <div className="space-y-2 border-t border-border pt-3">
-          <Segmented<HeatLayer | 'off'>
-            label="Weather shading"
+        <Box sx={{ borderTop: 1, borderColor: 'divider', mt: 1.5, pt: 1.5 }}>
+          <ToggleButtonGroup
+            exclusive
+            fullWidth
             value={layer}
-            onChange={setLayer}
-            size="sm"
-            className="w-full"
-            options={[
-              { value: 'risk', label: 'Risk' },
-              { value: 'wind', label: 'Wind' },
-              { value: 'precip', label: 'Rain/snow' },
-              { value: 'off', label: 'Off' },
-            ]}
-          />
-          {layer === 'risk' && (
-            <p className="text-muted-foreground">Shading: risk for this load at the slider time, in the route colours.</p>
-          )}
+            onChange={(_, next: HeatLayer | 'off' | null) => next && setLayer(next)}
+            aria-label="Weather shading"
+            sx={{ '& .MuiToggleButton-root': { py: 0.5, px: 0.5, fontSize: 12 } }}
+          >
+            {LAYERS.map((option) => (
+              <ToggleButton key={option.value} value={option.value}>
+                {option.label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+          <Box sx={{ mt: 1, color: 'text.secondary' }}>
+            {layer === 'risk' && 'Shading: risk for this load at the slider time, in the route colours.'}
+            {layer === 'off' && 'Weather shading hidden.'}
+          </Box>
           {(layer === 'wind' || layer === 'precip') && (
-            <div className="space-y-2">
-              {legendScales(layer, theme).map((scale) => (
+            <Stack spacing={1}>
+              {legendScales(layer, theme, rules ?? DEFAULT_SCALE_RULES).map((scale) => (
                 <ScaleBar key={scale.label} scale={scale} />
               ))}
-              <p className="text-muted-foreground">At the slider time. Labels mark the Moderate to No Travel limits.</p>
-            </div>
+              <Box sx={{ color: 'text.secondary' }}>At the slider time. Labels mark the Moderate to No Travel limits.</Box>
+            </Stack>
           )}
-          {layer === 'off' && <p className="text-muted-foreground">Weather shading hidden.</p>}
-        </div>
+        </Box>
       )}
-    </div>
+    </Paper>
   )
 }
 
-/** Gradient bar with the last four stops labelled: the brief's Moderate, High, Severe, No Travel limits. */
+function Swatch({ color, label }: { color: string; label: string }) {
+  return (
+    <Box component="li" sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+      <Box aria-hidden sx={{ width: 16, height: 6, borderRadius: 3, bgcolor: color }} />
+      {label}
+    </Box>
+  )
+}
+
+/** Gradient bar with the last four stops labelled: the Moderate, High, Severe, No Travel limits. */
 function ScaleBar({ scale }: { scale: LegendScale }) {
   const last = scale.stops.length - 1
   return (
-    <figure>
-      <figcaption className="mb-1 flex justify-between">
-        <span className="font-semibold">{scale.label}</span>
-        <span className="text-muted-foreground">{scale.unit}</span>
-      </figcaption>
-      <div className="h-2 rounded-full border border-border" style={{ background: scaleGradient(scale.stops) }} aria-hidden />
-      <div className="relative mt-0.5 h-3.5 text-[10px] text-muted-foreground" aria-hidden>
+    <Box component="figure" sx={{ m: 0 }}>
+      <Box component="figcaption" sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
+        <Box component="span" sx={{ fontWeight: 600 }}>
+          {scale.label}
+        </Box>
+        <Box component="span" sx={{ color: 'text.secondary' }}>
+          {scale.unit}
+        </Box>
+      </Box>
+      <Box
+        aria-hidden
+        sx={{ height: 8, borderRadius: 4, border: 1, borderColor: 'divider' }}
+        style={{ background: scaleGradient(scale.stops) }}
+      />
+      <Box aria-hidden sx={{ position: 'relative', mt: 0.25, height: 14, fontSize: 10, color: 'text.secondary' }}>
         {scale.stops.slice(2).map(([value], i) => (
-          <span
+          <Box
+            component="span"
             key={value}
-            className="absolute -translate-x-1/2 last:-translate-x-full"
+            sx={{ position: 'absolute', transform: i + 2 === last ? 'translateX(-100%)' : 'translateX(-50%)' }}
             style={{ left: `${((i + 2) / last) * 100}%` }}
           >
             {value}
-          </span>
+          </Box>
         ))}
-      </div>
-    </figure>
+      </Box>
+    </Box>
   )
 }

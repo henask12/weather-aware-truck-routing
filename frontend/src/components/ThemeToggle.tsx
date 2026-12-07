@@ -1,14 +1,16 @@
+import IconButton from '@mui/material/IconButton'
+import Tooltip from '@mui/material/Tooltip'
 import { Moon, Sun } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { useTheme } from '@/lib/theme'
+import { useThemeToggle } from '@/lib/theme'
 
 export function ThemeToggle() {
-  const theme = useTheme((s) => s.theme)
-  const toggle = useTheme((s) => s.toggle)
-  const next = theme === 'dark' ? 'light' : 'dark'
+  const { theme, toggle } = useThemeToggle()
+  const label = `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`
   return (
-    <Button variant="ghost" size="icon" onClick={toggle} aria-label={`Switch to ${next} mode`} title={`Switch to ${next} mode`}>
-      {theme === 'dark' ? <Sun /> : <Moon />}
-    </Button>
+    <Tooltip title={label}>
+      <IconButton onClick={toggle} aria-label={label}>
+        {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
+      </IconButton>
+    </Tooltip>
   )
 }

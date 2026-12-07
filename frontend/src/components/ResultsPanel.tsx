@@ -1,156 +1,404 @@
-import { AlertTriangle, Check, Link2, Star } from 'lucide-react'
-import { useState } from 'react'
-import type { Checkpoint, Plan, PlanRoute, StageTiming } from '@/api/types'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import ButtonBase from '@mui/material/ButtonBase'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import Collapse from '@mui/material/Collapse'
+import List from '@mui/material/List'
+import ListItemButton from '@mui/material/ListItemButton'
+import Paper from '@mui/material/Paper'
+import Skeleton from '@mui/material/Skeleton'
+import Stack from '@mui/material/Stack'
+import Tooltip from '@mui/material/Tooltip'
+import Typography from '@mui/material/Typography'
+import { Check, ChevronDown, ChevronUp, Link2, MapPin, Star } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { memo, useEffect, useRef, useState } from 'react'
+import { getDepartures } from '@/api/client'
+import type { Checkpoint, DepartureOption, Plan, PlanRoute, RiskKey, StageTiming } from '@/api/types'
+import { BriefingCard } from '@/components/BriefingCard'
 import { LevelTag } from '@/components/LevelTag'
 import { RoadShields } from '@/components/RoadShield'
-import { Button } from '@/components/ui/button'
+import { inkOn } from '@/lib/chart'
+import { betterDeparture, riskSummary } from '@/lib/departures'
 import { formatDuration, formatMiles } from '@/lib/format'
-import { RISK_LEVELS, riskLabel, riskVar } from '@/lib/risk'
-import { formatDateTime, formatEta } from '@/lib/time'
-import { cn } from '@/lib/utils'
+import { avoidedHazard, hazards, unforecast } from '@/lib/hazards'
+import { RISK_LEVELS, riskColor, riskLabel, riskVar } from '@/lib/risk'
+import { useResolvedTheme } from '@/lib/theme'
+import { formatDateTime, formatEta, localInputValue } from '@/lib/time'
 import { useUi } from '@/state/store'
+import { tint } from '@/theme'
 
 interface ResultsPanelProps {
   plan: Plan
   timings: StageTiming[] | null
+  onReplan: (departureLocal: string) => void // plan the same trip with another departure
 }
 
-export function ResultsPanel({ plan, timings }: ResultsPanelProps) {
+const PRIMARY = 'var(--mui-palette-primary-main)'
+
+export function ResultsPanel({ plan, timings, onReplan }: ResultsPanelProps) {
   const selectedId = useUi((s) => s.selectedRouteId) ?? plan.recommended_route_id
   const routes = [...plan.routes].sort((a, b) => a.rank - b.rank)
   const recommended = plan.routes.find((r) => r.id === plan.recommended_route_id) ?? routes[0]
   const selected = plan.routes.find((r) => r.id === selectedId) ?? recommended
-  const tz = plan.request.timezone
 
   return (
-    <div className="space-y-6">
+    <Stack spacing={3}>
       <Recommendation plan={plan} route={recommended} />
+      <DepartureOptions plan={plan} onReplan={onReplan} />
 
-      <section aria-labelledby="routes-heading">
-        <h2 id="routes-heading" className="mb-2 text-sm font-semibold text-muted-foreground">
+      <Box component="section" aria-labelledby="routes-heading">
+        <Typography id="routes-heading" variant="h3" component="h2" sx={{ color: 'text.secondary', mb: 1 }}>
           {plan.routes.length === 1 ? 'Route' : `${plan.routes.length} routes, best first`}
-        </h2>
-        <ol className="divide-y divide-border overflow-hidden rounded-md border border-border bg-background">
-          {routes.map((route) => (
-            <RouteRow key={route.id} route={route} timeZone={tz} selected={route.id === selected.id} />
-          ))}
-        </ol>
-      </section>
+        </Typography>
+        <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+          <List disablePadding>
+            {routes.map((route, i) => (
+              <RouteRow
+                key={route.id}
+                route={route}
+                timeZone={plan.request.timezone}
+                selected={route.id === selected.id}
+                divider={i < routes.length - 1}
+              />
+            ))}
+          </List>
+        </Paper>
+      </Box>
 
+      <HazardList route={selected} plan={plan} />
       <CheckpointList route={selected} plan={plan} />
-
+      <BriefingCard planId={plan.id} />
       <PlanFooter plan={plan} timings={timings} />
-    </div>
+    </Stack>
   )
 }
 
 function Recommendation({ plan, route }: { plan: Plan; route: PlanRoute }) {
   const tz = plan.request.timezone
   return (
-    <section aria-labelledby="recommendation-heading" className="space-y-3">
+    <Stack component="section" aria-labelledby="recommendation-heading" spacing={1.5}>
       {plan.no_safe_route && (
-        <div role="alert" className="flex gap-2 rounded-md border border-risk-no-travel/40 bg-risk-no-travel/10 p-3 text-sm">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-risk-no-travel" />
-          <p>
-            Every route crosses No Travel conditions in this window. Route {route.id} has the least; a later
-            departure may be safer.
-          </p>
-        </div>
+        <Alert
+          severity="error"
+          variant="outlined"
+          sx={{
+            borderColor: tint(riskVar('no_travel'), 45),
+            bgcolor: tint(riskVar('no_travel'), 10),
+            color: 'text.primary',
+            '& .MuiAlert-icon': { color: riskVar('no_travel') },
+          }}
+        >
+          Every route crosses No Travel conditions in this window. Route {route.id} has the least; a later departure may
+          be safer.
+        </Alert>
       )}
-      <div>
-        <p className="text-sm text-muted-foreground">
+      <Box>
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
           Leaving {formatDateTime(plan.departure, tz)} with {plan.request.load_lb.toLocaleString('en-US')} lb
-        </p>
-        <h2 id="recommendation-heading" className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xl font-bold">
+        </Typography>
+        <Typography
+          id="recommendation-heading"
+          variant="h2"
+          sx={{ mt: 0.5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 0.5 }}
+        >
           <span>Take route {route.id}</span>
           <RoadShields names={route.road_names} />
-        </h2>
-        <p className="mt-1 text-sm">
-          {formatMiles(route.distance_mi)} in {formatDuration(route.duration_s)}, arriving{' '}
-          {formatEta(route.arrival, tz)}
-        </p>
-        {plan.routes.length > 1 && <p className="mt-2 text-sm text-muted-foreground">{route.reason}</p>}
-      </div>
+        </Typography>
+        <Typography variant="body2" sx={{ mt: 0.5 }}>
+          {formatMiles(route.distance_mi)} in {formatDuration(route.duration_s)}, arriving {formatEta(route.arrival, tz)}
+        </Typography>
+        {plan.routes.length > 1 && (
+          <Typography variant="body2" sx={{ mt: 1, color: 'text.secondary' }}>
+            {route.reason}
+          </Typography>
+        )}
+      </Box>
+      <AvoidedCallout plan={plan} route={route} />
       {plan.warnings.map((warning) => (
-        <p key={warning} className="rounded-md bg-muted p-3 text-sm">
+        <Alert key={warning} severity="info" icon={false} sx={{ bgcolor: 'muted', color: 'text.primary' }}>
           {warning}
-        </p>
+        </Alert>
       ))}
-    </section>
+    </Stack>
   )
 }
 
-function RouteRow({ route, timeZone, selected }: { route: PlanRoute; timeZone: string; selected: boolean }) {
+/** Why the pick isn't the fastest route: the hazard it avoids, and what that costs in time.
+ * This is the app's main point, so it gets its own line rather than the grey reason text. */
+function AvoidedCallout({ plan, route }: { plan: Plan; route: PlanRoute }) {
+  const focusCheckpoint = useUi((s) => s.focusCheckpoint)
+  const setHours = useUi((s) => s.setHours)
+  const setPlaying = useUi((s) => s.setPlaying)
+  const found = avoidedHazard(plan)
+  if (!found) return null
+  const { fastest, hazard, extraS } = found
+  const tz = plan.request.timezone
+  const single = hazard.from.index === hazard.to.index
+  const where = single
+    ? `mile ${Math.round(hazard.from.mile)} at ${formatEta(hazard.from.eta, tz)}`
+    : `miles ${Math.round(hazard.from.mile)} to ${Math.round(hazard.to.mile)}, ${formatEta(hazard.from.eta, tz)} to ${formatEta(hazard.to.eta, tz)}`
+  return (
+    <Paper
+      variant="outlined"
+      sx={{
+        p: 1.5,
+        pl: 2,
+        position: 'relative',
+        overflow: 'hidden',
+        bgcolor: tint(riskVar(hazard.level), 7),
+        borderColor: tint(riskVar(hazard.level), 40),
+        '&::before': { content: '""', position: 'absolute', inset: '0 auto 0 0', width: 4, bgcolor: riskVar(hazard.level) },
+      }}
+    >
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+        Route {fastest.id} is {formatDuration(extraS)} faster but has {riskLabel(hazard.level)} weather
+      </Typography>
+      <Typography variant="body2" sx={{ mt: 0.25 }}>
+        {where}: {hazard.worst.reason}. Route {route.id} avoids it.
+      </Typography>
+      <Button
+        size="small"
+        startIcon={<MapPin size={15} />}
+        onClick={() => {
+          setPlaying(false)
+          setHours(Math.round(((hazard.worst.eta - plan.departure) / 3600) * 4) / 4)
+          focusCheckpoint({ routeId: fastest.id, index: hazard.worst.index })
+        }}
+        sx={{ mt: 0.5, ml: -0.75 }}
+      >
+        Show it on the map
+      </Button>
+    </Paper>
+  )
+}
+
+const STRIP_LABELS: Record<number, string> = { 0: 'Now', 6: '+6h', 12: '+12h', 18: '+18h', 24: '+24h' }
+
+/** The next 24 hours of departures: each cell is the best route if the truck left then,
+ * coloured by its worst level. A clearly safer departure is spelled out above the strip. */
+function DepartureOptions({ plan, onReplan }: { plan: Plan; onReplan: (departureLocal: string) => void }) {
+  const theme = useResolvedTheme()
+  // Loads after the plan: it needs a day more of forecast, which is slow to fetch.
+  const query = useQuery({
+    queryKey: ['departures', plan.id],
+    queryFn: () => getDepartures(plan.id),
+    staleTime: Infinity,
+    retry: 1,
+  })
+  if (query.isError) return null
+  if (!query.data) {
+    return (
+      <Box component="section" aria-labelledby="departures-heading" aria-busy>
+        <Typography id="departures-heading" variant="h3" component="h2" sx={{ color: 'text.secondary', mb: 1 }}>
+          If you leave later
+        </Typography>
+        <Skeleton variant="rounded" height={26} />
+        <Typography variant="caption" component="p" sx={{ color: 'text.secondary', mt: 0.75 }}>
+          Checking the next 24 hours of departures…
+        </Typography>
+      </Box>
+    )
+  }
+  const options = query.data
+  if (options.length < 2) return null
+  const tz = plan.request.timezone
+  const now = options[0]
+  const better = betterDeparture(options)
+  const replan = (option: DepartureOption) => onReplan(localInputValue(new Date(option.departure * 1000), tz))
+  const last = options.length - 1
+
+  return (
+    <Box component="section" aria-labelledby="departures-heading">
+      <Typography id="departures-heading" variant="h3" component="h2" sx={{ color: 'text.secondary', mb: 1 }}>
+        If you leave later
+      </Typography>
+      {better ? (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 1.25 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            Leave {formatEta(better.departure, tz)} ({better.offset_h} h later): {riskSummary(better)}
+          </Typography>
+          <Typography variant="body2" sx={{ mt: 0.25, color: 'text.secondary' }}>
+            Route {better.route_id}, arriving {formatEta(better.arrival, tz)}, instead of {riskSummary(now).toLowerCase()}{' '}
+            now.
+          </Typography>
+          <Button size="small" variant="contained" onClick={() => replan(better)} sx={{ mt: 1 }}>
+            Plan this departure
+          </Button>
+        </Paper>
+      ) : (
+        <Typography variant="body2" sx={{ mb: 1 }}>
+          {now.worst_level === 'low' || now.worst_level === null
+            ? 'Leaving as planned is fine; no hour in the next day is safer.'
+            : 'No departure in the next day is safer than leaving as planned.'}
+        </Typography>
+      )}
+      <Box
+        role="group"
+        aria-label="Best route for each departure hour; select one to plan it"
+        sx={{ display: 'flex', gap: '2px' }}
+      >
+        {options.map((option) => {
+          const fill = riskColor(option.worst_level, theme)
+          const label = `Leave ${formatEta(option.departure, tz)}: route ${option.route_id}, ${riskSummary(option)}, arrives ${formatEta(option.arrival, tz)}`
+          return (
+            <Tooltip key={option.offset_h} title={label} placement="top" disableInteractive>
+              <ButtonBase
+                aria-label={label}
+                onClick={() => option.offset_h > 0 && replan(option)}
+                disabled={option.offset_h === 0}
+                sx={{
+                  flex: 1,
+                  height: 26,
+                  borderRadius: '3px',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  outlineOffset: 1,
+                  ...(option.offset_h === 0 && { outline: '2px solid', outlineColor: 'text.primary' }),
+                  ...(better?.offset_h === option.offset_h && { outline: '2px solid', outlineColor: 'primary.main' }),
+                  '&:hover': { filter: 'brightness(0.92)' },
+                }}
+                style={{ background: fill, color: inkOn(fill) }}
+              >
+                {option.route_id}
+              </ButtonBase>
+            </Tooltip>
+          )
+        })}
+      </Box>
+      <Box aria-hidden sx={{ display: 'flex', mt: 0.5 }}>
+        {options.map((option) => (
+          <Box
+            key={option.offset_h}
+            sx={{ flex: 1, fontSize: 10, color: 'text.secondary', textAlign: option.offset_h === last ? 'right' : 'left', whiteSpace: 'nowrap' }}
+          >
+            {STRIP_LABELS[option.offset_h] ?? ''}
+          </Box>
+        ))}
+      </Box>
+      <Typography variant="caption" component="p" sx={{ color: 'text.secondary', mt: 0.5 }}>
+        Each box is the best route if you leave that hour (same forecasts, same drive times). Select one to plan it.
+      </Typography>
+    </Box>
+  )
+}
+
+interface RouteRowProps {
+  route: PlanRoute
+  timeZone: string
+  selected: boolean
+  divider: boolean
+}
+
+function RouteRow({ route, timeZone, selected, divider }: RouteRowProps) {
   const selectRoute = useUi((s) => s.selectRoute)
   const hoverRoute = useUi((s) => s.hoverRoute)
   const hazards = RISK_LEVELS.filter((level) => level !== 'low' && route.miles_by_level[level] > 0)
   return (
-    <li>
-      <button
-        type="button"
-        aria-pressed={selected}
-        onClick={() => selectRoute(route.id)}
-        onMouseEnter={() => hoverRoute(route.id)}
-        onMouseLeave={() => hoverRoute(null)}
-        onFocus={() => hoverRoute(route.id)}
-        onBlur={() => hoverRoute(null)}
-        className={cn(
-          'relative w-full px-4 py-3 text-left transition-colors hover:bg-muted/60',
-          route.recommended && 'bg-primary/[0.04]',
-          selected && 'bg-primary/10 before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-primary',
-        )}
-      >
-        <div className="flex items-center gap-3">
-          <span
-            className={cn(
-              'grid size-7 shrink-0 place-items-center rounded-full text-sm font-bold',
-              route.recommended ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
-            )}
-          >
-            {route.id}
-          </span>
-          <span className="flex min-w-0 flex-col items-start gap-1">
-            {route.recommended && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-[11px] font-bold text-primary-foreground">
-                <Star className="size-3 fill-current" aria-hidden /> Recommended
-              </span>
-            )}
-            <RoadShields names={route.road_names} />
-          </span>
-          <span className="ml-auto text-right text-sm leading-tight">
-            <span className="block font-semibold">{formatDuration(route.duration_s)}</span>
-            <span className="block text-muted-foreground">{formatMiles(route.distance_mi)}</span>
-          </span>
-        </div>
-        <RiskStrip route={route} className="mt-3" />
-        <p className="mt-1.5 text-xs text-muted-foreground">
-          {hazards.length === 0
-            ? 'Low risk the whole way'
-            : hazards.map((level) => `${formatMiles(route.miles_by_level[level])} ${riskLabel(level)}`).join(', ')}
-          {route.miles_by_level.unknown > 0 && `, ${formatMiles(route.miles_by_level.unknown)} without forecast`}
-          <span className="sr-only">. Arrives {formatEta(route.arrival, timeZone)}.</span>
-        </p>
-        {!route.recommended && <p className="mt-1 text-xs">{route.reason}</p>}
-      </button>
-    </li>
+    <ListItemButton
+      selected={selected}
+      divider={divider}
+      aria-pressed={selected}
+      onClick={() => selectRoute(route.id)}
+      onMouseEnter={() => hoverRoute(route.id)}
+      onMouseLeave={() => hoverRoute(null)}
+      onFocus={() => hoverRoute(route.id)}
+      onBlur={() => hoverRoute(null)}
+      sx={{
+        display: 'block',
+        px: 2,
+        py: 1.5,
+        // The recommended route keeps a faint tint even when another is selected.
+        ...(route.recommended && !selected && { bgcolor: tint(PRIMARY, 4) }),
+        '&.Mui-selected': { bgcolor: tint(PRIMARY, 11) },
+        '&.Mui-selected:hover': { bgcolor: tint(PRIMARY, 15) },
+        '&.Mui-selected::before': {
+          content: '""',
+          position: 'absolute',
+          inset: '0 auto 0 0',
+          width: 4,
+          bgcolor: 'primary.main',
+        },
+      }}
+    >
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+        <Box
+          sx={{
+            display: 'grid',
+            placeItems: 'center',
+            width: 28,
+            height: 28,
+            flexShrink: 0,
+            borderRadius: '50%',
+            typography: 'body2',
+            fontWeight: 700,
+            ...(route.recommended
+              ? { bgcolor: 'primary.main', color: 'primary.contrastText' }
+              : { bgcolor: 'muted', color: 'text.primary' }),
+          }}
+        >
+          {route.id}
+        </Box>
+        <Stack spacing={0.5} sx={{ minWidth: 0, alignItems: 'flex-start' }}>
+          {route.recommended && (
+            <Chip
+              size="small"
+              color="primary"
+              icon={<Star size={12} fill="currentColor" aria-hidden />}
+              label="Recommended"
+              sx={{ height: 20, fontSize: 11, '& .MuiChip-label': { px: 0.75 } }}
+            />
+          )}
+          <RoadShields names={route.road_names} />
+        </Stack>
+        <Box sx={{ ml: 'auto', textAlign: 'right', typography: 'body2', lineHeight: 1.3 }}>
+          <Box sx={{ fontWeight: 600 }}>{formatDuration(route.duration_s)}</Box>
+          <Box sx={{ color: 'text.secondary' }}>{formatMiles(route.distance_mi)}</Box>
+        </Box>
+      </Stack>
+      <RiskStrip route={route} />
+      <Typography variant="caption" component="p" sx={{ mt: 0.75, color: 'text.secondary' }}>
+        {hazards.length === 0
+          ? 'Low risk the whole way'
+          : hazards.map((level) => `${formatMiles(route.miles_by_level[level])} ${riskLabel(level)}`).join(', ')}
+        {route.miles_by_level.unknown > 0 && `, ${formatMiles(route.miles_by_level.unknown)} without forecast`}
+        <Box component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+          . Arrives {formatEta(route.arrival, timeZone)}.
+        </Box>
+      </Typography>
+      {!route.recommended && (
+        <Typography variant="caption" component="p" sx={{ mt: 0.5 }}>
+          {route.reason}
+        </Typography>
+      )}
+    </ListItemButton>
   )
 }
 
+/** Consecutive checkpoints at the same level, merged: one block per stretch of the strip. */
+function runs(route: PlanRoute): { level: RiskKey | null; miles: number; start: number }[] {
+  const out: { level: RiskKey | null; miles: number; start: number }[] = []
+  for (const cp of route.checkpoints) {
+    const last = out.at(-1)
+    if (last && last.level === cp.level) last.miles += cp.covered_mi
+    else out.push({ level: cp.level, miles: cp.covered_mi, start: cp.index })
+  }
+  return out
+}
+
 /** The route as a strip from start to destination, coloured by each checkpoint's stretch. */
-function RiskStrip({ route, className }: { route: PlanRoute; className?: string }) {
+function RiskStrip({ route }: { route: PlanRoute }) {
   return (
-    <div
-      className={cn('flex h-2.5 w-full overflow-hidden rounded-full bg-muted', className)}
+    <Box
       role="img"
       aria-label={`Risk along route ${route.id}, start to destination`}
+      sx={{ display: 'flex', mt: 1.5, height: 10, width: '100%', overflow: 'hidden', borderRadius: 5, bgcolor: 'muted' }}
     >
-      {route.checkpoints.map((cp) => (
-        <span
-          key={cp.index}
-          style={{ width: `${(cp.covered_mi / route.distance_mi) * 100}%`, background: riskVar(cp.level) }}
-        />
+      {runs(route).map((run) => (
+        <span key={run.start} style={{ width: `${(run.miles / route.distance_mi) * 100}%`, background: riskVar(run.level) }} />
       ))}
-    </div>
+    </Box>
   )
 }
 
@@ -164,66 +412,176 @@ function conditions(cp: Checkpoint): string {
   return parts.join(', ')
 }
 
-function CheckpointList({ route, plan }: { route: PlanRoute; plan: Plan }) {
-  const focused = useUi((s) => s.focusedCheckpoint)
+/** Where the weather matters on the selected route, in driving order. Click one to see it on the map. */
+function HazardList({ route, plan }: { route: PlanRoute; plan: Plan }) {
   const focusCheckpoint = useUi((s) => s.focusCheckpoint)
+  const found = hazards(route)
+  const gaps = unforecast(route)
   const tz = plan.request.timezone
   return (
-    <section aria-labelledby="checkpoints-heading">
-      <h2 id="checkpoints-heading" className="mb-2 text-sm font-semibold text-muted-foreground">
-        Route {route.id} checkpoints, every {plan.request.interval_mi} miles at the truck's arrival time
-      </h2>
-      <ol className="divide-y divide-border rounded-md border border-border bg-background text-sm">
-        {route.checkpoints.map((cp) => {
-          const isFocused = focused?.routeId === route.id && focused.index === cp.index
-          return (
-            <li key={cp.index}>
-              <button
-                type="button"
-                onClick={() => focusCheckpoint({ routeId: route.id, index: cp.index })}
-                className={cn(
-                  'grid w-full grid-cols-[4.5rem_1fr_auto] items-baseline gap-x-3 px-3 py-2 text-left hover:bg-muted/60',
-                  isFocused && 'bg-primary/5',
-                )}
-              >
-                <span className="font-semibold">mile {Math.round(cp.mile)}</span>
-                <span>
-                  <span className="block">{formatEta(cp.eta, tz)}</span>
-                  <span className="block text-xs text-muted-foreground">{conditions(cp)}</span>
-                  {cp.level && cp.level !== 'low' && <span className="block text-xs">{cp.reason}</span>}
-                </span>
-                <LevelTag level={cp.level} />
-              </button>
-            </li>
-          )
-        })}
-      </ol>
-    </section>
+    <Box component="section" aria-labelledby="hazards-heading">
+      <Typography id="hazards-heading" variant="h3" component="h2" sx={{ color: 'text.secondary', mb: 1 }}>
+        {found.length === 0 ? `Hazards on route ${route.id}` : `Hazards on route ${route.id}, in driving order`}
+      </Typography>
+      {found.length === 0 ? (
+        <Paper variant="outlined" sx={{ px: 2, py: 1.5, display: 'flex', alignItems: 'center', gap: 1.25 }}>
+          <Box aria-hidden sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: riskVar('low'), flexShrink: 0 }} />
+          <Typography variant="body2">
+            None. Every checkpoint is Low when the truck gets there
+            {gaps > 0 ? `, apart from ${gaps} without a forecast` : ''}.
+          </Typography>
+        </Paper>
+      ) : (
+        <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+          <List disablePadding>
+            {found.map((hazard, i) => {
+              const single = hazard.from.index === hazard.to.index
+              return (
+                <ListItemButton
+                  key={hazard.from.index}
+                  divider={i < found.length - 1}
+                  onClick={() => focusCheckpoint({ routeId: route.id, index: hazard.worst.index })}
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: '4px 1fr auto',
+                    columnGap: 1.5,
+                    alignItems: 'start',
+                    px: 1.5,
+                    py: 1.25,
+                  }}
+                >
+                  <Box aria-hidden sx={{ alignSelf: 'stretch', borderRadius: 2, bgcolor: riskVar(hazard.level) }} />
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {single
+                        ? `Mile ${Math.round(hazard.from.mile)}`
+                        : `Miles ${Math.round(hazard.from.mile)} to ${Math.round(hazard.to.mile)}`}
+                    </Typography>
+                    <Typography variant="caption" component="p" sx={{ color: 'text.secondary' }}>
+                      {single
+                        ? formatEta(hazard.from.eta, tz)
+                        : `${formatEta(hazard.from.eta, tz)} to ${formatEta(hazard.to.eta, tz)}`}
+                    </Typography>
+                    <Typography variant="caption" component="p" sx={{ mt: 0.25 }}>
+                      {hazard.worst.reason}
+                    </Typography>
+                  </Box>
+                  <LevelTag level={hazard.level} />
+                </ListItemButton>
+              )
+            })}
+          </List>
+        </Paper>
+      )}
+    </Box>
   )
 }
+
+/** Every checkpoint, folded away by default: the map and the hazards cover most needs. */
+function CheckpointList({ route, plan }: { route: PlanRoute; plan: Plan }) {
+  const [open, setOpen] = useState(false)
+  const focused = useUi((s) => s.focusedCheckpoint)
+  const focusedIndex = focused?.routeId === route.id ? focused.index : null
+  return (
+    <Box component="section" aria-label={`All checkpoints on route ${route.id}`}>
+      <Button
+        size="small"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-controls="all-checkpoints"
+        startIcon={open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        sx={{ ml: -0.75 }}
+      >
+        {open ? 'Hide' : 'Show'} all {route.checkpoints.length} checkpoints, every {plan.request.interval_mi} miles
+      </Button>
+      <Collapse in={open} unmountOnExit>
+        {/* Its own scroll box, so a long list doesn't push the rest of the sidebar away. */}
+        <Paper
+          id="all-checkpoints"
+          variant="outlined"
+          tabIndex={0}
+          aria-label={`All ${route.checkpoints.length} checkpoints on route ${route.id}`}
+          sx={{ mt: 1, maxHeight: 360, overflowY: 'auto', overscrollBehavior: 'contain' }}
+        >
+          <CheckpointRows route={route} timeZone={plan.request.timezone} focusedIndex={focusedIndex} />
+        </Paper>
+      </Collapse>
+    </Box>
+  )
+}
+
+// A 10-mile plan can list a few hundred checkpoints: re-render them only when the route or
+// the focused row changes, not on every hover elsewhere in the panel.
+const CheckpointRows = memo(function CheckpointRows({
+  route,
+  timeZone,
+  focusedIndex,
+}: {
+  route: PlanRoute
+  timeZone: string
+  focusedIndex: number | null
+}) {
+  const focusCheckpoint = useUi((s) => s.focusCheckpoint)
+  const list = useRef<HTMLUListElement>(null)
+  // A checkpoint picked on the map scrolls into view inside the box (not the whole sidebar).
+  useEffect(() => {
+    const box = list.current?.parentElement
+    const row = list.current?.querySelector<HTMLElement>(`[data-index="${focusedIndex}"]`)
+    if (!box || !row) return
+    const top = row.offsetTop - box.offsetTop
+    if (top < box.scrollTop || top + row.offsetHeight > box.scrollTop + box.clientHeight) {
+      box.scrollTo({ top: top - box.clientHeight / 3, behavior: 'smooth' })
+    }
+  }, [focusedIndex])
+  return (
+    <List ref={list} dense disablePadding>
+      {route.checkpoints.map((cp, i) => (
+        <ListItemButton
+          key={cp.index}
+          data-index={cp.index}
+          divider={i < route.checkpoints.length - 1}
+          selected={cp.index === focusedIndex}
+          onClick={() => focusCheckpoint({ routeId: route.id, index: cp.index })}
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: '4.5rem 1fr auto',
+            alignItems: 'baseline',
+            columnGap: 1.5,
+            px: 1.5,
+            py: 1,
+            typography: 'body2',
+            '&.Mui-selected': { bgcolor: tint(PRIMARY, 8) },
+          }}
+        >
+          <Box sx={{ fontWeight: 600 }}>mile {Math.round(cp.mile)}</Box>
+          <Box>
+            <Box>{formatEta(cp.eta, timeZone)}</Box>
+            <Box sx={{ typography: 'caption', color: 'text.secondary' }}>{conditions(cp)}</Box>
+            {cp.level && cp.level !== 'low' && <Box sx={{ typography: 'caption' }}>{cp.reason}</Box>}
+          </Box>
+          <LevelTag level={cp.level} />
+        </ListItemButton>
+      ))}
+    </List>
+  )
+})
 
 function PlanFooter({ plan, timings }: { plan: Plan; timings: StageTiming[] | null }) {
   const [copied, setCopied] = useState(false)
   const total = timings?.reduce((sum, t) => sum + t.ms, 0) ?? 0
-  const describe = (name: string) => timings?.find((t) => t.name === name)?.ms ?? 0
+  const stage = (name: string) => timings?.find((t) => t.name === name)?.ms ?? 0
   const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
   return (
-    <footer className="space-y-2 border-t border-border pt-4 text-xs text-muted-foreground">
-      {timings && timings.length > 0 ? (
-        <p>
-          Planned in {seconds(total)}: routes {seconds(describe('routing'))}, weather {seconds(describe('weather'))},
-          scoring {seconds(describe('scoring'))}.
-        </p>
-      ) : (
-        <p>
-          Saved plan from{' '}
-          {new Date(plan.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}. Its
-          weather is the forecast from that time.
-        </p>
-      )}
+    <Box component="footer" sx={{ borderTop: 1, borderColor: 'divider', pt: 2, color: 'text.secondary' }}>
+      <Typography variant="caption" component="p">
+        {timings && timings.length > 0
+          ? `Planned in ${seconds(total)}: routes ${seconds(stage('routing'))}, weather ${seconds(stage('weather'))}, scoring ${seconds(stage('scoring'))}.`
+          : `Saved plan from ${new Date(plan.created_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}. Its weather is the forecast from that time.`}
+      </Typography>
       <Button
-        variant="link"
-        size="sm"
+        size="small"
+        startIcon={copied ? <Check size={15} /> : <Link2 size={15} />}
+        sx={{ mt: 0.5, ml: -0.75 }}
         onClick={() => {
           void navigator.clipboard?.writeText(window.location.href).then(() => {
             setCopied(true)
@@ -231,10 +589,8 @@ function PlanFooter({ plan, timings }: { plan: Plan; timings: StageTiming[] | nu
           })
         }}
       >
-        {copied ? <Check /> : <Link2 />}
         {copied ? 'Link copied' : 'Copy link to this plan'}
       </Button>
-    </footer>
+    </Box>
   )
 }
-

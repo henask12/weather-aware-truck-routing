@@ -28,6 +28,8 @@ services:
         sync: false # set in the Render dashboard
       - key: DATABASE_URL
         sync: false # Neon (free, doesn't expire) or a paid Render Postgres
+      - key: GEMINI_API_KEY
+        sync: false # optional: turns on the driver briefing and follow-up questions
       - key: REDIS_URL
         fromService:
           type: keyvalue

@@ -1,4 +1,9 @@
 import 'maplibre-gl/dist/maplibre-gl.css'
+import Box from '@mui/material/Box'
+import ButtonBase from '@mui/material/ButtonBase'
+import CircularProgress from '@mui/material/CircularProgress'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
 import type { FeatureCollection, LineString, Point } from 'geojson'
 import * as maplibregl from 'maplibre-gl'
 import type { ImageSource, MapLayerMouseEvent } from 'maplibre-gl'
@@ -14,16 +19,18 @@ import MapGL, {
   type MapRef,
 } from 'react-map-gl/maplibre'
 import type { Checkpoint, Heatmap, Plan, RiskKey } from '@/api/types'
-import { LEGEND_OPEN_QUERY } from '@/components/map/MapLegend'
+import { LEGEND_OPEN_QUERY, MapLegend } from '@/components/map/MapLegend'
+import { TimeSlider } from '@/components/map/TimeSlider'
 import { RoadShield } from '@/components/RoadShield'
 import { formatDuration } from '@/lib/format'
 import { coverageBounds, pointAtMile, positionAtTime, splitByCoverage } from '@/lib/geometry'
-import { decodeHeatmap, framePosition, renderFrame } from '@/lib/heatmap'
+import { DEFAULT_SCALE_RULES, decodeHeatmap, framePosition, renderFrame, type ScaleRules } from '@/lib/heatmap'
 import { mapStyleFor } from '@/lib/mapStyle'
 import { riskColor, riskLabel, riskVar } from '@/lib/risk'
-import { useTheme, type Theme } from '@/lib/theme'
+import { useResolvedTheme, type Theme } from '@/lib/theme'
 import { formatEta } from '@/lib/time'
 import { useUi } from '@/state/store'
+import { floating, tint } from '@/theme'
 
 // MapLibre looks for its worker next to its own module, but Vite bundles that module
 // somewhere else (node_modules/.vite in dev, a hashed chunk in the build). Point it at
@@ -33,6 +40,10 @@ maplibregl.setWorkerUrl(workerUrl)
 
 // Outlines that separate routes and checkpoints from the basemap.
 const HALO: Record<Theme, string> = { light: '#ffffff', dark: '#0d1117' }
+// Truck markers: Interstate blue on the road, slate grey once arrived (same in both themes).
+const TRUCK_COLOR = '#1f4e9c'
+const ARRIVED_COLOR = '#5b6675'
+const MAP_FALLBACK = <Box sx={{ width: 1, height: 1, bgcolor: 'muted' }} aria-label="Loading map" />
 const US_VIEW = { longitude: -97.5, latitude: 39, zoom: 3.4 }
 // 1x1 transparent PNG: the heatmap source's placeholder until the first frame is drawn.
 const BLANK_PNG =
@@ -43,17 +54,52 @@ interface MapViewProps {
   heatmap: Heatmap | null
 }
 
+interface MapAreaProps extends MapViewProps {
+  heatmapLoading: boolean
+}
+
 type HoverInfo = { routeId: string; checkpoint: Checkpoint }
 
-export default function MapView(props: MapViewProps) {
-  const theme = useTheme((s) => s.theme)
+/** The map with its legend and time slider on top. */
+export default function MapView({ plan, heatmap, heatmapLoading }: MapAreaProps) {
+  const theme = useResolvedTheme()
   // A theme switch remounts the map with the other basemap (simpler and sturdier than swapping
-  // styles under live layers). The camera (kept in the store) and the framed plan survive it.
+  // styles under live layers). The camera (kept in the store) and the framed plan survive it,
+  // and so do the overlays, which sit outside the remounted part.
   const framedPlanIdRef = useRef<string | null>(null)
   return (
-    <Suspense fallback={<div className="size-full bg-muted" aria-label="Loading map" />}>
-      <ThemedMap key={theme} theme={theme} framedPlanIdRef={framedPlanIdRef} {...props} />
-    </Suspense>
+    <>
+      <Suspense fallback={MAP_FALLBACK}>
+        <ThemedMap key={theme} theme={theme} framedPlanIdRef={framedPlanIdRef} plan={plan} heatmap={heatmap} />
+      </Suspense>
+      {plan && (
+        <Stack sx={{ position: 'absolute', top: 12, right: 12, alignItems: 'flex-end' }}>
+          <MapLegend hasHeatmap={Boolean(heatmap)} rules={plan.rules} />
+          {heatmapLoading && (
+            <Paper
+              variant="outlined"
+              role="status"
+              sx={{ ...floating, mt: 1, px: 1.5, py: 1, display: 'flex', alignItems: 'center', gap: 1, typography: 'caption' }}
+            >
+              <CircularProgress size={14} thickness={5} /> Loading the 48-hour weather shading…
+            </Paper>
+          )}
+        </Stack>
+      )}
+      {plan && (
+        <Box
+          sx={{
+            position: 'absolute',
+            bottom: 28,
+            left: { xs: 8, sm: 12, md: 'auto' },
+            right: { xs: 8, sm: 12, md: 56 },
+            width: { md: 'min(560px, calc(100% - 7rem))' },
+          }}
+        >
+          <TimeSlider plan={plan} />
+        </Box>
+      )}
+    </>
   )
 }
 
@@ -208,7 +254,9 @@ function ThemedMap({ plan, heatmap, theme, framedPlanIdRef }: ThemedMapProps) {
           />
         </Source>
       )}
-      {heatmap && heatLayer !== 'off' && <HeatmapPainter heatmap={heatmap} theme={theme} />}
+      {heatmap && heatLayer !== 'off' && (
+        <HeatmapPainter heatmap={heatmap} theme={theme} rules={plan?.rules ?? DEFAULT_SCALE_RULES} />
+      )}
 
       {plan && (
         <Source id="routes" type="geojson" data={routeFeatures}>
@@ -339,24 +387,36 @@ function CheckpointDetails({
   const hasWeather = cp.wind_mph !== null
   const elevated = cp.level !== null && cp.level !== 'low'
   return (
-    <div className="w-64 space-y-2.5 text-sm">
-      <div className="flex items-start justify-between gap-3 pr-4">
-        <div className="min-w-0">
-          <p className="font-semibold">
+    <Box sx={{ width: 256, typography: 'body2', '& > * + *': { mt: 1.25 } }}>
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5, pr: 2 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Box sx={{ fontWeight: 600 }}>
             Route {routeId}, mile {Math.round(cp.mile)}
-          </p>
-          {recommended && <p className="text-xs font-semibold text-primary">Recommended route</p>}
-        </div>
+          </Box>
+          {recommended && <Box sx={{ typography: 'caption', fontWeight: 600, color: 'primary.main' }}>Recommended route</Box>}
+        </Box>
         <LevelPill level={cp.level} />
-      </div>
+      </Box>
 
-      <p className="rounded-md bg-muted px-2.5 py-1.5">
-        <span className="block text-xs text-muted-foreground">Truck arrives</span>
-        <span className="font-semibold">{formatEta(cp.eta, timeZone)}</span>
-      </p>
+      <Box sx={{ borderRadius: 1, bgcolor: 'muted', px: 1.25, py: 0.75 }}>
+        <Box sx={{ typography: 'caption', color: 'text.secondary' }}>Truck arrives</Box>
+        <Box sx={{ fontWeight: 600 }}>{formatEta(cp.eta, timeZone)}</Box>
+      </Box>
 
       {hasWeather ? (
-        <dl className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 text-xs">
+        <Box
+          component="dl"
+          sx={{
+            m: 0,
+            display: 'grid',
+            gridTemplateColumns: 'auto 1fr auto',
+            alignItems: 'center',
+            columnGap: 1.5,
+            rowGap: 0.5,
+            typography: 'caption',
+            '& dd': { m: 0 },
+          }}
+        >
           <ConditionRow
             label="Wind"
             value={`${round1(cp.wind_mph)} mph${cp.gust_mph !== null ? `, gusts ${round1(cp.gust_mph)}` : ''}`}
@@ -364,37 +424,50 @@ function CheckpointDetails({
           />
           <ConditionRow label="Rain" value={amount(cp.rain_in_hr)} level={cp.rain_level} />
           <ConditionRow label="Snow" value={amount(cp.snow_in_hr)} level={cp.snow_level} />
-        </dl>
+        </Box>
       ) : (
-        <p className="text-xs text-muted-foreground">No forecast for this time and place.</p>
+        <Box sx={{ typography: 'caption', color: 'text.secondary' }}>No forecast for this time and place.</Box>
       )}
 
       {cp.load_rule_applied ? (
-        <p className="rounded-md border border-risk-severe/40 bg-risk-severe/10 px-2.5 py-1.5 text-xs font-semibold">
+        <Box
+          sx={{
+            borderRadius: 1,
+            border: 1,
+            borderColor: tint(riskVar('severe'), 40),
+            bgcolor: tint(riskVar('severe'), 10),
+            px: 1.25,
+            py: 0.75,
+            typography: 'caption',
+            fontWeight: 600,
+          }}
+        >
           {cp.reason}
-        </p>
+        </Box>
       ) : (
-        <p className={elevated ? 'text-xs' : 'text-xs text-muted-foreground'}>
+        <Box sx={{ typography: 'caption', color: elevated ? 'text.primary' : 'text.secondary' }}>
           {elevated ? cp.reason : hasWeather ? 'All conditions below the Moderate thresholds.' : ''}
-        </p>
+        </Box>
       )}
-    </div>
+    </Box>
   )
 }
 
 function ConditionRow({ label, value, level }: { label: string; value: string; level?: RiskKey | null }) {
   return (
     <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="tabular-nums">{value}</dd>
-      <dd className="justify-self-end">
+      <Box component="dt" sx={{ color: 'text.secondary' }}>
+        {label}
+      </Box>
+      <dd>{value}</dd>
+      <Box component="dd" sx={{ justifySelf: 'end' }}>
         {level !== undefined && (
-          <span className="inline-flex items-center gap-1 font-semibold">
-            <span className="size-2 rounded-full" style={{ background: riskVar(level) }} aria-hidden />
+          <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontWeight: 600 }}>
+            <Box component="span" aria-hidden sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: riskVar(level) }} />
             {riskLabel(level)}
-          </span>
+          </Box>
         )}
-      </dd>
+      </Box>
     </>
   )
 }
@@ -402,15 +475,25 @@ function ConditionRow({ label, value, level }: { label: string; value: string; l
 /** The checkpoint's overall level as a filled pill: the one thing to read first. White text
  * only where it keeps a 4.5:1 contrast (the deep light-theme red and purple). */
 function LevelPill({ level }: { level: RiskKey | null }) {
-  const theme = useTheme((s) => s.theme)
+  const theme = useResolvedTheme()
   const whiteText = theme === 'light' && (level === 'severe' || level === 'no_travel')
   return (
-    <span
-      className="shrink-0 rounded-full px-2 py-0.5 text-xs font-bold whitespace-nowrap"
-      style={{ background: riskVar(level), color: whiteText ? '#ffffff' : '#111820' }}
+    <Box
+      component="span"
+      sx={{
+        flexShrink: 0,
+        borderRadius: 999,
+        px: 1,
+        py: 0.25,
+        typography: 'caption',
+        fontWeight: 700,
+        whiteSpace: 'nowrap',
+        bgcolor: riskVar(level),
+        color: whiteText ? '#ffffff' : '#111820',
+      }}
     >
       {riskLabel(level)}
-    </span>
+    </Box>
   )
 }
 
@@ -428,17 +511,17 @@ function Endpoints({ plan }: { plan: Plan }) {
   return (
     <>
       <Marker longitude={origin.lon} latitude={origin.lat} anchor="center">
-        <span
-          className="block size-4 rounded-full border-[3px] border-ink bg-white shadow"
+        <Box
           title={`Start: ${origin.label}`}
           aria-label={`Start: ${origin.label}`}
+          sx={{ width: 16, height: 16, borderRadius: '50%', border: 3, borderColor: 'ink', bgcolor: '#fff', boxShadow: 1 }}
         />
       </Marker>
       <Marker longitude={destination.lon} latitude={destination.lat} anchor="center">
-        <span
-          className="block size-4 rounded-sm border-[3px] border-white bg-ink shadow"
+        <Box
           title={`Destination: ${destination.label}`}
           aria-label={`Destination: ${destination.label}`}
+          sx={{ width: 16, height: 16, borderRadius: '3px', border: 3, borderColor: '#fff', bgcolor: 'ink', boxShadow: 1 }}
         />
       </Marker>
     </>
@@ -456,30 +539,63 @@ function RouteChips({ plan, selectedId }: { plan: Plan; selectedId: string | nul
         const selected = route.id === selectedId
         return (
           <Marker key={route.id} longitude={lon} latitude={lat} anchor="bottom" offset={[0, -8]}>
-            <button
-              type="button"
+            <ButtonBase
               onClick={() => selectRoute(route.id)}
-              className={`flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs text-foreground shadow-md ${
-                selected ? 'border-primary ring-2 ring-primary/30' : 'border-border'
-              }`}
-              style={{ borderLeft: `4px solid ${riskVar(route.worst_level)}` }}
-              aria-label={`Route ${route.id}: ${formatDuration(route.duration_s)}, worst risk ${route.worst_level ?? 'unknown'}`}
+              aria-label={`Route ${route.id}: ${formatDuration(route.duration_s)}, worst risk ${riskLabel(route.worst_level)}`}
+              aria-pressed={selected}
+              sx={{
+                gap: 0.75,
+                px: 1,
+                py: 0.5,
+                borderRadius: 1.5,
+                border: 1,
+                borderLeft: `4px solid ${riskVar(route.worst_level)}`,
+                borderColor: selected ? 'primary.main' : 'divider',
+                bgcolor: 'background.paper',
+                color: 'text.primary',
+                typography: 'caption',
+                lineHeight: 1.4,
+                boxShadow: selected
+                  ? `0 0 0 3px ${tint('var(--mui-palette-primary-main)', 30)}, 0 4px 12px rgb(12 16 22 / 0.2)`
+                  : '0 4px 12px rgb(12 16 22 / 0.2)',
+              }}
             >
-              <span className="font-bold">{route.id}</span>
+              <Box component="span" sx={{ fontWeight: 700 }}>
+                {route.id}
+              </Box>
               {route.road_names[0] && (
-                <span className="hidden sm:inline-flex">
+                <Box component="span" sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
                   <RoadShield name={route.road_names[0]} />
-                </span>
+                </Box>
               )}
-              <span className="font-semibold">{formatDuration(route.duration_s)}</span>
-              {route.recommended && <span className="text-primary">Best</span>}
-            </button>
+              <Box component="span" sx={{ fontWeight: 600 }}>
+                {formatDuration(route.duration_s)}
+              </Box>
+              {route.recommended && (
+                <Box component="span" sx={{ color: 'primary.main', fontWeight: 600 }}>
+                  Best
+                </Box>
+              )}
+            </ButtonBase>
           </Marker>
         )
       })}
     </>
   )
 }
+
+// Plain inline styles: these markers re-render on every animation frame while the slider plays.
+const truckStyle = {
+  display: 'grid',
+  placeItems: 'center',
+  borderRadius: '50%',
+  border: '2px solid #fff',
+  color: '#fff',
+  fontWeight: 700,
+  boxShadow: '0 2px 6px rgb(0 0 0 / 0.35)',
+} as const
+const truckSelected = { width: 28, height: 28, fontSize: 12 }
+const truckOther = { width: 20, height: 20, fontSize: 10, opacity: 0.8 }
 
 /** One marker per route at the slider's time: where the truck is then. */
 function TruckMarkers({ plan, selectedId }: { plan: Plan; selectedId: string | null }) {
@@ -494,10 +610,11 @@ function TruckMarkers({ plan, selectedId }: { plan: Plan; selectedId: string | n
         return (
           <Marker key={route.id} longitude={lon} latitude={lat} anchor="center" style={{ zIndex: selected ? 3 : 2 }}>
             <span
-              className={`grid place-items-center rounded-full border-2 border-white font-bold text-white shadow-md ${
-                selected ? 'size-7 text-xs' : 'size-5 text-[10px] opacity-80'
-              }`}
-              style={{ background: arrived ? '#5b6675' : 'var(--interstate)' }}
+              style={{
+                ...truckStyle,
+                ...(selected ? truckSelected : truckOther),
+                background: arrived ? ARRIVED_COLOR : TRUCK_COLOR,
+              }}
               title={`Route ${route.id} truck ${arrived ? '(arrived)' : `at +${hours.toFixed(1)} h`}`}
             >
               {route.id}
@@ -510,7 +627,7 @@ function TruckMarkers({ plan, selectedId }: { plan: Plan; selectedId: string | n
 }
 
 /** Repaints the heatmap image whenever the slider or the layer changes. */
-function HeatmapPainter({ heatmap, theme }: { heatmap: Heatmap; theme: Theme }) {
+function HeatmapPainter({ heatmap, theme, rules }: { heatmap: Heatmap; theme: Theme; rules: ScaleRules }) {
   const { current: map } = useMap()
   const hours = useUi((s) => s.hours)
   const layer = useUi((s) => s.heatLayer)
@@ -519,7 +636,7 @@ function HeatmapPainter({ heatmap, theme }: { heatmap: Heatmap; theme: Theme }) 
 
   useEffect(() => {
     if (!map || layer === 'off') return
-    renderFrame(decoded, layer, framePosition(heatmap, heatmap.departure + hours * 3600), pixels.data, theme)
+    renderFrame(decoded, layer, framePosition(heatmap, heatmap.departure + hours * 3600), pixels.data, theme, rules)
     let frame = 0
     const draw = () => {
       const source = map.getSource('heat') as ImageSource | undefined
@@ -528,7 +645,7 @@ function HeatmapPainter({ heatmap, theme }: { heatmap: Heatmap; theme: Theme }) 
     }
     draw()
     return () => cancelAnimationFrame(frame)
-  }, [map, decoded, pixels, heatmap, hours, layer, theme])
+  }, [map, decoded, pixels, heatmap, hours, layer, theme, rules])
 
   return null
 }

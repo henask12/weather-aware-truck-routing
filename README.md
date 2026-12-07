@@ -3,7 +3,9 @@
 A React + Django app that helps a truck driver pick the safest of 3 routes, based on the
 forecast weather at each checkpoint **when the truck gets there**, the load weight, and travel time.
 
-> Status: work in progress (day 3 of 4). Live app and walkthrough links will be added here.
+Built with Django 5.2 + Django REST Framework and React 19 + MUI v9 + MapLibre.
+
+> Live app and walkthrough links will be added here.
 
 ## Quick start
 
@@ -16,7 +18,7 @@ cd backend
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-copy .env.example .env        # then add your routing API key
+copy .env.example .env        # then add your routing API key (and optionally GEMINI_API_KEY)
 python manage.py migrate
 python manage.py runserver    # http://localhost:8000/api/health
 ```
@@ -51,12 +53,16 @@ API docs (OpenAPI): http://localhost:8000/api/docs/
 
 | Method | Path | Returns |
 | --- | --- | --- |
-| POST | `/api/plans` | 3 ranked routes with checkpoints, risk, ETAs and reasons (`Server-Timing` header shows routing/weather/scoring time) |
+| POST | `/api/plans` | 3 ranked routes with checkpoints, risk, ETAs and reasons (`Server-Timing` header shows routing/weather/scoring time). With `Accept: application/x-ndjson` each stage streams as it starts, the plan last |
 | GET | `/api/plans/{id}` | A saved plan, exactly as computed |
 | GET | `/api/plans/{id}/heatmap` | Corridor grid and 49 hourly frames as base64 typed arrays |
+| GET | `/api/plans/{id}/departures` | The best route for each departure hour over the next day (computed once, then stored) |
 | GET | `/api/geocode?q=` | Up to 5 place suggestions |
 | GET | `/api/timezone?lat=&lon=` | IANA time zone at a point |
-| GET | `/api/health` | Liveness and routing-key status |
+| POST | `/api/plans/{id}/briefing` | A driver briefing written by Gemini from the plan (written once, then stored) |
+| GET | `/api/rules` | The risk thresholds, load rules and ranking order this server uses |
+| GET | `/api/stats` | Aggregates for the Insights page (cached for a minute) |
+| GET | `/api/health` | Liveness, routing-key status and which optional features are on |
 
 Errors always look like `{"error": "<code>", "detail": "...", "fields"?: {...}}`.
 
@@ -94,6 +100,21 @@ Decisions where the brief is open:
 - **Ranking:** No Travel miles, then Severe miles, High miles, average risk, travel time.
   No Travel comes first on purpose: the brief starts at Severe, but No Travel is worse.
   Miles are compared at 0.1 mi and average risk at 0.01, so float noise never decides.
+
+### Configurable rules
+
+The thresholds above are the brief's and the default. A deployment can change any of them, the
+load limits or the ranking order with one environment variable, checked at startup (a typo
+stops the server rather than scoring with half-applied rules):
+
+```text
+RISK_RULES={"wind_mph": [20, 30, 40, 50], "load_severe_lb": 36000, "ranking": ["no_travel_miles", "severe_miles", "high_miles", "duration", "avg_risk"]}
+```
+
+Each tuple holds the lower edges of Moderate, High, Severe and No Travel. Every plan stores the
+rules it was scored with, so an old plan, its heatmap and its legend stay consistent after the
+rules change. The form's load hint and presets come from `GET /api/rules`, and the ranking
+reasons follow the configured order ("1 h faster" only reads as a tie-breaker when time is last).
 
 ## Three distinct routes
 
@@ -144,8 +165,41 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
 - **Trips:** plan anywhere the routing provider covers (not only the US). Every plan has a URL
   (`?plan=<id>`) and a copy-link button; New trip starts over, and recent trips (kept in this
   browser) reopen in one click from the header.
-- **Light and dark mode:** follows the system setting, with a toggle that is remembered. The
-  dark theme has its own basemap and a brighter risk palette so every level reads on it.
+- **Why not the fastest route:** when the pick is slower, a callout names the hazard it
+  avoids on the fastest route (miles, times, conditions, level) and what it costs in time,
+  with a button that shows it on the map. "Worst weather" on the time slider jumps to the
+  worst checkpoint of any route at the hour the truck meets it.
+- **If you leave later:** a strip of the next 24 departure hours, each the best route if the
+  truck left then (same routes, rules and drive times, re-scored on the forecast for the new
+  arrival times), coloured by its worst level. A clearly safer departure is spelled out with
+  a "Plan this departure" button; any hour can be planned with a click. It loads after the
+  plan: it needs a day more of forecast, and Open-Meteo takes several times longer for that
+  window (about 1 s for 24 hours of 100 points, 5-6 s for 48), so it never slows planning.
+- **Live progress:** planning streams its stages (routes found, with their roads; forecasts
+  being checked at N checkpoints; scoring), so the wait shows what is happening. Django's gzip
+  would hold those lines back, so the stream is sent uncompressed.
+- **Driver briefing (optional):** with `GEMINI_API_KEY` set, a "Write briefing" button asks
+  Gemini for a short summary for the driver. The server sends only facts taken from the plan
+  (merged risky stretches with mile markers, local times and conditions; each route's ranking
+  reason), the prompt forbids inventing anything or changing the recommendation, and
+  temperature is 0.2. On a hazard-free trip it answers in a sentence or two. Models are tried
+  in order (`GEMINI_MODELS`, three stable Flash and Flash-Lite models by default, each with
+  its own quota): a rate-limited, failing or retired model hands over to the next, and one
+  that hit its limit is skipped for a minute. A rejected key stops at once, and when every
+  model is busy the card says to try again in a minute. The briefing is written once and
+  stored with the plan; the endpoint is throttled (10 a minute) and the key travels in a
+  header, never the URL. Without a key the card
+  is hidden and the endpoint answers 503 `provider_not_configured`.
+- **Insights (`?view=insights`):** how plans turn out on this server: how often the weather
+  changed the pick from the fastest route, how often the heavy-load rule applied, the
+  recommended route's worst level, planning time per stage (median and 90th percentile), plans
+  per day, the most planned trips and how often three distinct routes were found. Each chart
+  has a table view. The endpoint reads only each plan's small `summary` column (never the
+  90 KB result), counts per day in SQL on an indexed `created_at`, and is cached for a minute.
+- **Light and dark mode:** MUI colour schemes on CSS variables, so switching repaints without
+  re-rendering React. Follows the system setting, with a toggle that is remembered and applied
+  before first paint (no flash). The dark theme has its own basemap and a brighter risk palette
+  so every level reads on it.
 
 ### Performance
 
@@ -153,12 +207,20 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
   cell, and the GPU smooths it across the map. A slider step recolours it (0.03 ms) and swaps
   the image (0.2 ms); fractional hours blend the two neighbouring hourly frames, so motion is
   continuous. All 49 frames arrive once as base64 typed arrays (81 KB, 7 KB gzipped).
-- **Measured** on the production build in headless Chrome with software WebGL (slower than a
-  real GPU): 51-57 fps while playing, 0.8 ms of main-thread work per slider step (median), no
-  long tasks. Date labels reuse `Intl.DateTimeFormat` instances (0.24 ms to build one, 0.007
-  ms to use one).
-- **Loading:** the app shell is 114 KB gzipped; MapLibre (316 KB gzipped) loads in its own chunk
-  while the form is already usable. The API gzips responses (a plan: 90 KB to 29 KB).
+- **Measured** on the production build in headless Chrome with software WebGL (much slower than
+  a real GPU): about 3 ms of script per frame while playing (React, the MUI slider, recolouring
+  the heatmap) and under 1 ms of style and layout; the rest of each frame is the software
+  rasterizer drawing the map, which a GPU does off the main thread. No long tasks; a key press
+  on the slider runs 2-3 ms of handlers. While playing, only the time readout, the slider, the
+  truck markers and the heatmap re-render; the truck markers use plain inline styles because
+  they change every frame. Date labels reuse `Intl.DateTimeFormat` instances (0.24 ms to build
+  one, 0.007 ms to use one).
+- **Loading:** the app shell is 186 KB gzipped (React, MUI, TanStack Query). MapLibre, the legend
+  and the time slider (329 KB gzipped) load in their own chunk while the form is already
+  usable, and the Insights page is a separate 7 KB chunk. Outlined fields are composed from
+  MUI's input parts instead of `TextField`, which bundles Select and the filled and standard
+  inputs (about 7 KB gzipped) whether or not they render. The API gzips responses (a plan:
+  90 KB to 29 KB).
 - **Server:** route comparisons use each route's prepared footprint and a GEOS distance test
   instead of building buffer polygons: 64 ms instead of 3.4 s for two 20,000-point routes. A
   whole plan's own computation (not counting provider calls) takes about 0.3 s.
@@ -167,7 +229,7 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
 
 - **API:** Render, from `render.yaml` (Starter plan, so it never sleeps; free Key Value cache).
   Set `ROUTING_API_KEY` and `DATABASE_URL` (Neon free tier, in the same region) in the
-  dashboard.
+  dashboard, and optionally `GEMINI_API_KEY` and `RISK_RULES`.
 - **Frontend:** Vercel with root directory `frontend`. `frontend/vercel.json` rewrites `/api/*`
   to the Render service, so the browser talks to one origin.
 
@@ -176,28 +238,27 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
 ```text
 backend/
   config/            Django settings and URLs
-  trips/domain/      pure rules: risk, weather timing, sampling, ranking, alternatives,
-                     corridor grid, heatmap frames (no Django, no I/O)
-  trips/providers/   HERE, TomTom and Open-Meteo adapters
-  trips/services/    plan orchestration, cached weather, 3-route guarantee
+  trips/domain/      pure rules: risk (configurable), weather timing, sampling, ranking,
+                     alternatives, corridor grid, heatmap frames (no Django, no I/O)
+  trips/providers/   HERE, TomTom, Open-Meteo and Gemini adapters
+  trips/services/    plan orchestration, cached weather, 3-route guarantee, stats, briefing
   trips/api/         REST endpoints, validation, error format
   trips/tests/       pytest suite (providers mocked; no network)
 frontend/src/
   api/               typed API client (errors, Server-Timing)
-  components/        form, results, road shields; ui/ holds shadcn/ui-style primitives
+  theme.ts           MUI theme: light and dark colour schemes, risk palette, component defaults
+  components/        form, results, briefing, recent trips, road shields (MUI)
   components/map/    MapLibre map, heatmap painter, legend, time slider
-  lib/               pure helpers: time zones, geometry along a route, heatmap colours
+  components/insights/  the Insights dashboard (plain HTML charts, each with a table view)
+  lib/               pure helpers: time zones, geometry along a route, heatmap colours, rules text
   state/             UI state (selected route, slider hour, layer) in a small Zustand store
 ```
 
 ## Tests
 
 ```powershell
-cd backend; pytest          # 184 tests: domain rules, route search, API (no network)
-cd frontend; npm test       # 32 tests: API client, time zones, geometry, heatmap, shields
+cd backend; pytest          # 217 tests: domain rules, route search, API, Gemini (no network)
+cd frontend; npm test       # 54 tests: API client, time zones, geometry, heatmap, rules, charts
 ```
 
 CI (GitHub Actions) runs lint, type checks, tests and the frontend build on every push.
-
-`frontend/src/components/ui` holds shadcn/ui-style components written by hand (on Radix
-primitives), because the shadcn registry wasn't reachable when the project was set up.

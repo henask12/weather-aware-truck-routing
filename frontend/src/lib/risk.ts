@@ -13,7 +13,7 @@ export const RISK_LABEL: Record<RiskKey, string> = {
 
 type Palette = Record<RiskKey | 'unknown', string>
 
-// Keep in sync with --risk-* in index.css. Chosen to stay distinguishable with common
+// The theme (theme.ts) exposes these as --mui-palette-risk-*. Chosen to stay distinguishable with common
 // colour-vision deficiencies; every use also shows the text label. The dark palette is
 // lifted so each level still stands out on a near-black map.
 export const RISK_COLOR: Palette = {
@@ -39,9 +39,9 @@ export function riskColor(level: RiskKey | null, theme: Theme = 'light'): string
   return (theme === 'dark' ? RISK_COLOR_DARK : RISK_COLOR)[level ?? 'unknown']
 }
 
-/** CSS colour for the DOM: follows the theme by itself. */
+/** CSS colour for the DOM: MUI's theme variable, so it follows light/dark by itself. */
 export function riskVar(level: RiskKey | null): string {
-  return `var(--risk-${(level ?? 'unknown').replace('_', '-')})`
+  return `var(--mui-palette-risk-${level ?? 'unknown'})`
 }
 
 export function riskLabel(level: RiskKey | null): string {

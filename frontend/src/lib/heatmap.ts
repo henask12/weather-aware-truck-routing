@@ -54,8 +54,9 @@ export function framePosition(meta: Heatmap, unix: number): number {
 type RGBA = [number, number, number, number]
 type Stop = [number, RGBA]
 
-// Alpha grows with severity, from a clearly visible tint for calm cells (so the corridor
-// always shows) to nearly opaque for No Travel. Risk stops use the theme's risk palette.
+// Alpha grows with severity: calm cells are only a faint tint (the corridor stays readable
+// but the map isn't washed green), so Moderate and worse stand out. Risk stops use the
+// theme's risk palette.
 function rgba(hex: string, alpha: number): RGBA {
   return [...hexToRgb(hex), alpha] as RGBA
 }
@@ -63,7 +64,7 @@ function rgba(hex: string, alpha: number): RGBA {
 function riskStops(theme: Theme): Stop[] {
   const c = theme === 'dark' ? RISK_COLOR_DARK : RISK_COLOR
   return [
-    [0, rgba(c.low, 100)],
+    [0, rgba(c.low, 30)],
     [1, rgba(c.moderate, 170)],
     [2, rgba(c.high, 200)],
     [3, rgba(c.severe, 220)],
@@ -71,39 +72,79 @@ function riskStops(theme: Theme): Stop[] {
   ]
 }
 
-// Wind: calm is a pale blue wash; from 25 mph the colours match the risk levels.
-function windStops(theme: Theme): Stop[] {
+type Edges = readonly [number, number, number, number] // Moderate, High, Severe, No Travel
+
+// Wind: calm is a pale blue wash; from the Moderate limit up the colours match risk levels.
+function windStops(theme: Theme, [moderate, high, severe, noTravel]: Edges): Stop[] {
   const c = theme === 'dark' ? RISK_COLOR_DARK : RISK_COLOR
   return [
     [0, [120, 170, 255, 55]],
-    [15, [120, 170, 255, 110]],
-    [25, rgba(c.moderate, 170)],
-    [35, rgba(c.high, 200)],
-    [45, rgba(c.severe, 220)],
-    [55, rgba(c.no_travel, 240)],
+    [moderate * 0.6, [120, 170, 255, 110]],
+    [moderate, rgba(c.moderate, 170)],
+    [high, rgba(c.high, 200)],
+    [severe, rgba(c.severe, 220)],
+    [noTravel, rgba(c.no_travel, 240)],
   ]
 }
 
-const RAIN_STOPS: Stop[] = [
-  [0, [150, 190, 255, 45]],
-  [0.02, [90, 150, 255, 100]],
-  [0.1, [60, 110, 230, 160]],
-  [0.25, [30, 70, 200, 195]],
-  [0.5, [110, 40, 180, 220]],
-  [1, [80, 10, 120, 240]],
-]
-const SNOW_STOPS: Stop[] = [
-  [0, [210, 210, 255, 45]],
-  [0.1, [200, 200, 255, 110]],
-  [0.5, [170, 150, 255, 170]],
-  [1, [140, 100, 240, 200]],
-  [2, [110, 60, 210, 225]],
-  [3, [80, 30, 170, 240]],
-]
+// Rain (blues into purple) and snow (lavenders into violet), each keyed to its own limits.
+function rainStops([moderate, high, severe, noTravel]: Edges): Stop[] {
+  return [
+    [0, [150, 190, 255, 45]],
+    [moderate * 0.2, [90, 150, 255, 100]],
+    [moderate, [60, 110, 230, 160]],
+    [high, [30, 70, 200, 195]],
+    [severe, [110, 40, 180, 220]],
+    [noTravel, [80, 10, 120, 240]],
+  ]
+}
 
-const STOPS: Record<Theme, { risk: Stop[]; wind: Stop[] }> = {
-  light: { risk: riskStops('light'), wind: windStops('light') },
-  dark: { risk: riskStops('dark'), wind: windStops('dark') },
+function snowStops([moderate, high, severe, noTravel]: Edges): Stop[] {
+  return [
+    [0, [210, 210, 255, 45]],
+    [moderate * 0.2, [200, 200, 255, 110]],
+    [moderate, [170, 150, 255, 170]],
+    [high, [140, 100, 240, 200]],
+    [severe, [110, 60, 210, 225]],
+    [noTravel, [80, 30, 170, 240]],
+  ]
+}
+
+/** The thresholds the ramps follow: a plan's own rules, or the brief's. */
+export interface ScaleRules {
+  wind_mph: Edges
+  rain_in_hr: Edges
+  snow_in_hr: Edges
+}
+
+export const DEFAULT_SCALE_RULES: ScaleRules = {
+  wind_mph: [25, 35, 45, 55],
+  rain_in_hr: [0.1, 0.25, 0.5, 1],
+  snow_in_hr: [0.5, 1, 2, 3],
+}
+
+interface Ramps {
+  risk: Stop[]
+  wind: Stop[]
+  rain: Stop[]
+  snow: Stop[]
+}
+
+const rampCache = new Map<string, Ramps>()
+
+function ramps(theme: Theme, rules: ScaleRules): Ramps {
+  const key = `${theme}|${rules.wind_mph}|${rules.rain_in_hr}|${rules.snow_in_hr}`
+  let found = rampCache.get(key)
+  if (!found) {
+    found = {
+      risk: riskStops(theme),
+      wind: windStops(theme, rules.wind_mph),
+      rain: rainStops(rules.rain_in_hr),
+      snow: snowStops(rules.snow_in_hr),
+    }
+    rampCache.set(key, found)
+  }
+  return found
 }
 
 export interface LegendScale {
@@ -112,17 +153,22 @@ export interface LegendScale {
   stops: Stop[]
 }
 
-export function legendScales(layer: Exclude<HeatLayer, 'risk'>, theme: Theme): LegendScale[] {
-  if (layer === 'wind') return [{ label: 'Sustained wind', unit: 'mph', stops: STOPS[theme].wind }]
+export function legendScales(
+  layer: Exclude<HeatLayer, 'risk'>,
+  theme: Theme,
+  rules: ScaleRules = DEFAULT_SCALE_RULES,
+): LegendScale[] {
+  const r = ramps(theme, rules)
+  if (layer === 'wind') return [{ label: 'Sustained wind', unit: 'mph', stops: r.wind }]
   return [
-    { label: 'Rain', unit: 'in/hr', stops: RAIN_STOPS },
-    { label: 'Snow', unit: 'in/hr', stops: SNOW_STOPS },
+    { label: 'Rain', unit: 'in/hr', stops: r.rain },
+    { label: 'Snow', unit: 'in/hr', stops: r.snow },
   ]
 }
 
 /** The colour a calm-to-severe value gets on the risk layer, for tests and the legend. */
 export function riskStop(level: number, theme: Theme = 'light'): RGBA {
-  return STOPS[theme].risk[level][1]
+  return ramps(theme, DEFAULT_SCALE_RULES).risk[level][1]
 }
 
 /** CSS gradient for a scale, one evenly spaced colour stop per data stop. */
@@ -163,8 +209,9 @@ export function renderFrame(
   position: number,
   out: Uint8ClampedArray,
   theme: Theme = 'light',
+  rules: ScaleRules = DEFAULT_SCALE_RULES,
 ): void {
-  const stops = STOPS[theme]
+  const stops = ramps(theme, rules)
   const { meta } = data
   out.fill(0)
   const f0 = Math.floor(position)
@@ -185,8 +232,8 @@ export function renderFrame(
       const rain = blend(data.rain[a], data.rain[b], t, UNKNOWN_U16)
       const snow = blend(data.snow[a], data.snow[b], t, UNKNOWN_U16)
       if (!Number.isNaN(rain) || !Number.isNaN(snow)) {
-        const rainColor = ramp(RAIN_STOPS, Number.isNaN(rain) ? 0 : rain / 1000)
-        const snowColor = ramp(SNOW_STOPS, Number.isNaN(snow) ? 0 : snow / 1000)
+        const rainColor = ramp(stops.rain, Number.isNaN(rain) ? 0 : rain / 1000)
+        const snowColor = ramp(stops.snow, Number.isNaN(snow) ? 0 : snow / 1000)
         color = snowColor[3] > rainColor[3] ? snowColor : rainColor
       }
     }

@@ -68,7 +68,19 @@ export interface PlanInput {
   interval_mi: Interval
 }
 
+/** The best route if the truck left `offset_h` hours later, re-scored on the same forecasts. */
+export interface DepartureOption {
+  offset_h: number
+  departure: number // unix seconds
+  route_id: string
+  arrival: number
+  worst_level: RiskKey | null
+  miles: { moderate: number; high: number; severe: number; no_travel: number }
+  unknown_mi: number
+}
+
 export interface Plan {
+  rules?: RiskRules // absent on plans saved before rules were stored
   id: string
   created_at: string
   request: PlanInput
@@ -107,4 +119,52 @@ export interface StageTiming {
   name: string
   ms: number
   description: string
+}
+
+/** The thresholds a plan was scored with (and GET /api/rules: the server's current rules).
+ * Each tuple holds the lower edges of Moderate, High, Severe and No Travel. */
+export interface RiskRules {
+  wind_mph: [number, number, number, number]
+  rain_in_hr: [number, number, number, number]
+  snow_in_hr: [number, number, number, number]
+  load_no_travel_lb: number
+  load_severe_lb: number
+  ranking: string[]
+}
+
+export interface Health {
+  status: string
+  routing_configured: boolean
+  features: { briefing: boolean }
+}
+
+export interface Briefing {
+  text: string
+  model: string
+  created_at: string
+}
+
+interface Percentiles {
+  p50: number
+  p90: number
+}
+
+export interface Stats {
+  generated_at: string
+  total_plans: number
+  sample: number
+  per_day: { date: string; plans: number }[]
+  weather_changed_pick: { count: number; share: number }
+  load_rule_plans: number
+  no_safe_route_plans: number
+  routes_found: Record<string, number>
+  recommended_worst_level: Record<RiskKey | 'unknown', number>
+  planning_ms: {
+    routing: Percentiles | null
+    weather: Percentiles | null
+    scoring: Percentiles | null
+    total: Percentiles | null
+    sample: number
+  }
+  top_trips: { origin: string; destination: string; plans: number }[]
 }

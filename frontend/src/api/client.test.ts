@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ApiError, parseServerTiming } from './client'
+import { ApiError, parseServerTiming, readPlanStream } from './client'
 
 describe('parseServerTiming', () => {
   it('reads durations and quoted descriptions that contain commas and semicolons', () => {
@@ -32,5 +32,42 @@ describe('ApiError', () => {
       'departure_local: Departure is in the past.',
       'origin: lat: Ensure this value is less than or equal to 90.',
     ])
+  })
+})
+
+describe('readPlanStream', () => {
+  const streamOf = (chunks: string[]) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
+          controller.close()
+        },
+      }),
+    )
+
+  it('reports stages as lines arrive, even split across chunks, then returns the plan', async () => {
+    const seen: string[] = []
+    const result = await readPlanStream(
+      streamOf([
+        '{"type":"progress","stage":"routing","message":"Finding truck routes"}\n{"type":"pro',
+        'gress","stage":"routes","message":"Found 3 routes"}\n',
+        '{"type":"plan","plan":{"id":"p1"},"server_timing":"routing;dur=3000"}\n',
+      ]),
+      (p) => seen.push(p.stage),
+    )
+    expect(seen).toEqual(['routing', 'routes'])
+    expect(result.plan.id).toBe('p1')
+    expect(result.timings).toEqual([{ name: 'routing', ms: 3000, description: '' }])
+  })
+
+  it('throws the error line as an ApiError', async () => {
+    const stream = streamOf(['{"type":"error","status":422,"error":"no_route","detail":"No truck route"}\n'])
+    await expect(readPlanStream(stream, () => {})).rejects.toMatchObject({ code: 'no_route', status: 422 })
+  })
+
+  it('fails clearly when the stream ends without a plan', async () => {
+    const stream = streamOf(['{"type":"progress","stage":"routing","message":"Finding truck routes"}\n'])
+    await expect(readPlanStream(stream, () => {})).rejects.toMatchObject({ code: 'incomplete' })
   })
 })

@@ -241,3 +241,18 @@ def test_heatmap_for_the_plan():
     assert heatmap["cells"] == len(heatmap["indices"]) > 50
     assert heatmap["start"] == DEP
     assert heatmap["bounds"]["west"] < -105 and heatmap["bounds"]["east"] > -100
+
+
+def test_briefing_facts_merge_risky_checkpoints_into_stretches():
+    from trips.services.briefing import plan_facts
+
+    result, _ = plan()
+    facts = plan_facts(result)
+    assert facts["recommended_route"] == result["recommended_route_id"]
+    assert [r["rank"] for r in facts["routes"]] == sorted(r["rank"] for r in facts["routes"])
+    stormy = next(r for r in facts["routes"] if r["id"] == "A")["risky_stretches"]
+    assert stormy, "route A crosses the storm"
+    first = stormy[0]
+    start, end = (int(x) for x in first["miles"].split("-"))
+    assert start <= end and first["worst_level"] == "severe"
+    assert " to " in first["times"] and "Rain 0.7 in/hr" in first["worst_conditions"]

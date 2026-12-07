@@ -3,6 +3,7 @@
 from django.conf import settings
 
 from .base import ProviderNotConfigured, RoutingProvider
+from .gemini import GeminiBriefer
 from .here import HereProvider
 from .openmeteo import OpenMeteoProvider
 from .tomtom import TomTomProvider
@@ -25,3 +26,10 @@ def get_weather_provider() -> OpenMeteoProvider:
         base_url=settings.OPEN_METEO_URL,
         api_key=settings.OPEN_METEO_API_KEY,
     )
+
+
+def get_briefers() -> list[GeminiBriefer]:
+    """The trip-briefing models in fallback order; only when GEMINI_API_KEY is set."""
+    if not settings.GEMINI_API_KEY:
+        raise ProviderNotConfigured("Trip briefings are off: GEMINI_API_KEY is not set.")
+    return [GeminiBriefer(settings.GEMINI_API_KEY, model) for model in settings.GEMINI_MODELS]

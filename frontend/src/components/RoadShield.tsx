@@ -1,3 +1,4 @@
+import Box from '@mui/material/Box'
 import { useId } from 'react'
 import { parseRoad, type ParsedRoad } from '@/lib/roads'
 
@@ -5,6 +6,8 @@ import { parseRoad, type ParsedRoad } from '@/lib/roads'
 // a US-route shield for "US-20", and a plain route box for anything else ("CO-9", "A1").
 // Signs look the same by day and night, so their colours don't follow the app theme.
 const SIGN_INK = '#1c2430'
+const INTERSTATE_BLUE = '#1f4e9c'
+const INTERSTATE_RED = '#c8102e'
 
 function shieldLabel(road: ParsedRoad, name: string): string {
   if (road.kind === 'interstate') return `Interstate ${road.number}`
@@ -27,8 +30,8 @@ export function RoadShield({ name }: { name: string }) {
         <clipPath id={clipId}>
           <rect x="0" y="0" width={w} height="8" />
         </clipPath>
-        <path d={outline} fill="var(--interstate)" stroke="#fff" strokeWidth="1" />
-        <path d={outline} fill="var(--shield-red)" clipPath={`url(#${CSS.escape(clipId)})`} />
+        <path d={outline} fill={INTERSTATE_BLUE} stroke="#fff" strokeWidth="1" />
+        <path d={outline} fill={INTERSTATE_RED} clipPath={`url(#${CSS.escape(clipId)})`} />
         <text x={w / 2} y="17" textAnchor="middle" fontSize={wide ? 9 : 10} fontWeight="700" fill="#fff">
           {text}
         </text>
@@ -61,22 +64,32 @@ export function RoadShield({ name }: { name: string }) {
 
   const label = shieldLabel(road, name)
   return (
-    <span className="inline-flex items-center" title={label}>
+    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center' }} title={label}>
       <svg width={w} height="24" viewBox={`0 0 ${w} 24`} role="img" aria-label={label}>
         {shape}
       </svg>
-      {road.direction && <span className="ml-0.5 text-xs font-semibold text-muted-foreground">{road.direction}</span>}
-    </span>
+      {road.direction && (
+        <Box component="span" sx={{ ml: 0.25, typography: 'caption', fontWeight: 600, color: 'text.secondary' }}>
+          {road.direction}
+        </Box>
+      )}
+    </Box>
   )
 }
 
 export function RoadShields({ names }: { names: string[] }) {
-  if (names.length === 0) return <span className="text-sm text-muted-foreground">Local roads</span>
+  if (names.length === 0) {
+    return (
+      <Box component="span" sx={{ typography: 'body2', color: 'text.secondary' }}>
+        Local roads
+      </Box>
+    )
+  }
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
+    <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75 }}>
       {names.map((name) => (
         <RoadShield key={name} name={name} />
       ))}
-    </span>
+    </Box>
   )
 }

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -16,6 +17,8 @@ from trips.providers.base import (
     ProviderUnavailable,
     merge_spans,
 )
+from trips.providers.gemini import API_URL as GEMINI_URL
+from trips.providers.gemini import GeminiBriefer, parse_text
 from trips.providers.here import GEOCODE_URL, ROUTES_URL, HereProvider
 from trips.providers.openmeteo import FORECAST_URL, OpenMeteoProvider
 from trips.providers.tomtom import BASE_URL, TomTomProvider
@@ -433,3 +436,42 @@ def test_network_failures_become_provider_unavailable():
     respx.get(FORECAST_URL).mock(side_effect=httpx.ReadTimeout("slow"))
     with pytest.raises(ProviderUnavailable, match="timed out"):
         run(lambda c: fast_provider().timezone_at(c, (40.0, -105.0)))
+
+
+# --- Gemini (trip briefing) -------------------------------------------------------------------
+
+
+@respx.mock
+def test_gemini_sends_the_facts_with_the_key_in_a_header():
+    url = GEMINI_URL.format(model="test-model")
+    route = respx.post(url).mock(
+        return_value=httpx.Response(
+            200, json={"candidates": [{"content": {"parts": [{"text": "Take route B. "}]}}]}
+        )
+    )
+    text = run(lambda c: GeminiBriefer("secret", "test-model").brief(c, {"recommended_route": "B"}))
+    request = route.calls.last.request
+    assert text == "Take route B."
+    assert request.headers["x-goog-api-key"] == "secret"
+    assert "secret" not in str(request.url)
+    body = json.loads(request.content)
+    assert "Never invent" in body["systemInstruction"]["parts"][0]["text"]
+    assert json.loads(body["contents"][0]["parts"][0]["text"]) == {"recommended_route": "B"}
+
+
+def test_gemini_text_skips_thoughts_and_rejects_empty_answers():
+    payload = {
+        "candidates": [
+            {"content": {"parts": [{"text": "thinking...", "thought": True}, {"text": "Brief."}]}}
+        ]
+    }
+    assert parse_text(payload) == "Brief."
+    with pytest.raises(ProviderUnavailable):
+        parse_text({"candidates": []})
+
+
+@respx.mock
+def test_gemini_bad_key_is_an_auth_error():
+    respx.post(GEMINI_URL.format(model="m")).mock(return_value=httpx.Response(403, json={}))
+    with pytest.raises(ProviderAuthError):
+        run(lambda c: GeminiBriefer("bad", "m").brief(c, {}))

@@ -18,7 +18,7 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from .risk import RiskLevel
+from .risk import RANKING_KEYS, RiskLevel
 
 MILES_PRECISION = 1
 AVG_RISK_PRECISION = 2
@@ -112,34 +112,40 @@ def _avg(route: RouteRisk) -> float:
     return math.inf if route.avg_risk is None else round(route.avg_risk, AVG_RISK_PRECISION)
 
 
-CRITERIA = (
-    _Criterion("No Travel miles", lambda r: round(r.no_travel_miles, MILES_PRECISION), "miles"),
-    _Criterion("Severe miles", lambda r: round(r.severe_miles, MILES_PRECISION), "miles"),
-    _Criterion("High miles", lambda r: round(r.high_miles, MILES_PRECISION), "miles"),
-    _Criterion("average risk", _avg, "avg"),
-    _Criterion("travel time", lambda r: round(r.duration_s), "time"),
-)
+CRITERIA: dict[str, _Criterion] = {
+    "no_travel_miles": _Criterion(
+        "No Travel miles", lambda r: round(r.no_travel_miles, MILES_PRECISION), "miles"
+    ),
+    "severe_miles": _Criterion(
+        "Severe miles", lambda r: round(r.severe_miles, MILES_PRECISION), "miles"
+    ),
+    "high_miles": _Criterion("High miles", lambda r: round(r.high_miles, MILES_PRECISION), "miles"),
+    "avg_risk": _Criterion("average risk", _avg, "avg"),
+    "duration": _Criterion("travel time", lambda r: round(r.duration_s), "time"),
+}
 
 
-def sort_key(route: RouteRisk) -> tuple[float, ...]:
-    return tuple(criterion.value(route) for criterion in CRITERIA)
+def sort_key(route: RouteRisk, order: Sequence[str] = RANKING_KEYS) -> tuple[float, ...]:
+    return tuple(CRITERIA[key].value(route) for key in order)
 
 
-def rank_routes(routes: Sequence[RouteRisk]) -> Ranking:
-    """Best route first. Ties keep the provider's order (Python's sort is stable)."""
+def rank_routes(routes: Sequence[RouteRisk], order: Sequence[str] = RANKING_KEYS) -> Ranking:
+    """Best route first, comparing `order` criteria in turn (RiskRules.ranking). Ties keep
+    the provider's order (Python's sort is stable)."""
     if not routes:
         raise ValueError("no routes to rank")
-    ordered = sorted(routes, key=sort_key)
+    ordered = sorted(routes, key=lambda route: sort_key(route, order))
     winner = ordered[0]
-    ranked = [RankedRoute(winner, 1, True, _winner_reason(winner, ordered[1:]))]
+    ranked = [RankedRoute(winner, 1, True, _winner_reason(winner, ordered[1:], order))]
     for position, route in enumerate(ordered[1:], start=2):
         above = ordered[position - 2]
-        ranked.append(RankedRoute(route, position, False, _runner_up_reason(route, above)))
+        ranked.append(RankedRoute(route, position, False, _runner_up_reason(route, above, order)))
     return Ranking(routes=ranked, no_safe_route=winner.no_travel_miles > 0)
 
 
-def _deciding(better: RouteRisk, worse: RouteRisk) -> _Criterion | None:
-    for criterion in CRITERIA:
+def _deciding(better: RouteRisk, worse: RouteRisk, order: Sequence[str]) -> _Criterion | None:
+    for key in order:
+        criterion = CRITERIA[key]
         if criterion.value(better) != criterion.value(worse):
             return criterion
     return None
@@ -167,13 +173,13 @@ def _time_clause(route: RouteRisk, other: RouteRisk, *, contrast: bool) -> str:
     return f"{joiner} {_fmt_minutes(delta)} slower"
 
 
-def _winner_reason(winner: RouteRisk, others: Sequence[RouteRisk]) -> str:
+def _winner_reason(winner: RouteRisk, others: Sequence[RouteRisk], order: Sequence[str]) -> str:
     """One sentence per other route, naming the criterion that put the winner ahead of it."""
     if not others:
         return "Only route available."
     sentences = []
     for other in others:
-        criterion = _deciding(winner, other)
+        criterion = _deciding(winner, other, order)
         name = f"Route {other.route_id}"
         time = _time_clause(winner, other, contrast=True)
         if criterion is None:
@@ -187,14 +193,18 @@ def _winner_reason(winner: RouteRisk, others: Sequence[RouteRisk]) -> str:
             sentences.append(
                 f"Lower average risk than {name} ({_avg(winner):.2f} vs {_avg(other):.2f}){time}."
             )
-        else:
+        elif _risk_ties_before_time(order):
             sentences.append(f"Same risk as {name}{time}.")
+        else:
+            sentences.append(
+                f"{_fmt_minutes(other.duration_s - winner.duration_s)} faster than {name}."
+            )
     return " ".join(sentences)
 
 
-def _runner_up_reason(route: RouteRisk, above: RouteRisk) -> str:
+def _runner_up_reason(route: RouteRisk, above: RouteRisk, order: Sequence[str]) -> str:
     """Why `route` ranks below the route just above it."""
-    criterion = _deciding(above, route)
+    criterion = _deciding(above, route, order)
     name = f"Route {above.route_id}"
     if criterion is None:
         return f"Ties {name} on every criterion."
@@ -205,4 +215,12 @@ def _runner_up_reason(route: RouteRisk, above: RouteRisk) -> str:
         )
     if criterion.kind == "avg":
         return f"Higher average risk than {name} ({_avg(route):.2f} vs {_avg(above):.2f})."
-    return f"Same risk as {name}{_time_clause(route, above, contrast=False)}."
+    if _risk_ties_before_time(order):
+        return f"Same risk as {name}{_time_clause(route, above, contrast=False)}."
+    return f"{_fmt_minutes(route.duration_s - above.duration_s)} slower than {name}."
+
+
+def _risk_ties_before_time(order: Sequence[str]) -> bool:
+    """True when travel time is compared after every risk criterion, so a time decision
+    means the risk tied."""
+    return order.index("duration") == len(order) - 1

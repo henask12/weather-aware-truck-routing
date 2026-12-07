@@ -1,177 +1,43 @@
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "@fontsource-variable/overpass";
+/* Only what MUI's theme can't reach: MapLibre's popups and controls, in the theme's colours.
+   MapLibre's stylesheet loads later (with the map chunk), so rules carry .maplibregl-map. */
 
-@custom-variant dark (&:is(.dark *));
-
-@theme inline {
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-
-  /* Risk levels. Paired with text labels everywhere they appear. */
-  --color-risk-low: var(--risk-low);
-  --color-risk-moderate: var(--risk-moderate);
-  --color-risk-high: var(--risk-high);
-  --color-risk-severe: var(--risk-severe);
-  --color-risk-no-travel: var(--risk-no-travel);
-  --color-risk-unknown: var(--risk-unknown);
-
-  --color-concrete: var(--concrete);
-  --color-ink: var(--ink);
-  --color-interstate: var(--interstate);
-  --color-shield-red: var(--shield-red);
-  --font-sans: "Overpass Variable", ui-sans-serif, system-ui, sans-serif;
-}
-
-:root {
-  --radius: 0.5rem;
-  --background: oklch(1 0 0);
-  --foreground: #1c2430;
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: #1f4e9c;
-  --primary-foreground: #ffffff;
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: #eef1f4;
-  --muted-foreground: #5b6675;
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: #d9dee4;
-  --input: #c9d0d8;
-  --ring: #1f4e9c;
-
-  --concrete: #f3f5f7;
-  --ink: #1c2430;
-  --interstate: #1f4e9c;
-  --shield-red: #c8102e;
-
-  --risk-low: #2e9e5b;
-  --risk-moderate: #e3b505;
-  --risk-high: #f07c1a;
-  --risk-severe: #d62839;
-  --risk-no-travel: #5b1a6e;
-  --risk-unknown: #9a9a9a;
-}
-
-/* Night interstate: blue-black asphalt panels, a brighter signal blue, and a risk palette
-   lifted so every level stands out on the dark map. */
-.dark {
-  --background: #161c24;
-  --foreground: #e6eaf0;
-  --card: #161c24;
-  --card-foreground: #e6eaf0;
-  --popover: #1b222c;
-  --popover-foreground: #e6eaf0;
-  --primary: #6f9cf2;
-  --primary-foreground: #0b1424;
-  --secondary: #222a35;
-  --secondary-foreground: #e6eaf0;
-  --muted: #212935;
-  --muted-foreground: #9aa5b3;
-  --accent: #222a35;
-  --accent-foreground: #e6eaf0;
-  --destructive: #ff6b6b;
-  --border: #2b3441;
-  --input: #3a4555;
-  --ring: #8fb3f6;
-
-  --concrete: #10151b;
-  --ink: #e6eaf0;
-
-  --risk-low: #3dbb72;
-  --risk-moderate: #f2c94c;
-  --risk-high: #ff9442;
-  --risk-severe: #ff5468;
-  --risk-no-travel: #c77dea;
-  --risk-unknown: #8a94a3;
-}
-
-@layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "tnum" 1; /* tabular figures: times and miles line up */
-  }
-  :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
-/* MapLibre popups and controls in the app's type and colours, in both themes. MapLibre's own
-   stylesheet loads later (with the map chunk), so these rules carry .maplibregl-map to win. */
 .maplibregl-map .maplibregl-popup-content {
-  font-family: var(--font-sans);
-  color: var(--popover-foreground);
-  background: var(--popover);
-  border: 1px solid var(--border);
-  border-radius: 0.625rem;
-  padding: 0.75rem 0.875rem;
+  font-family: inherit;
+  color: var(--mui-palette-text-primary);
+  background: var(--mui-palette-background-paper);
+  border: 1px solid var(--mui-palette-divider);
+  border-radius: 10px;
+  padding: 12px 14px;
   box-shadow: 0 8px 28px rgb(12 16 22 / 0.22);
 }
 .maplibregl-map .maplibregl-popup-close-button {
-  color: var(--muted-foreground);
+  color: var(--mui-palette-text-secondary);
   font-size: 1.1rem;
   padding: 0 0.4rem;
 }
 .maplibregl-map .maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
 .maplibregl-map .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
 .maplibregl-map .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
-  border-top-color: var(--popover);
+  border-top-color: var(--mui-palette-background-paper);
 }
 .maplibregl-map .maplibregl-popup-anchor-top .maplibregl-popup-tip,
 .maplibregl-map .maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
 .maplibregl-map .maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
-  border-bottom-color: var(--popover);
+  border-bottom-color: var(--mui-palette-background-paper);
 }
 .maplibregl-map .maplibregl-popup-anchor-left .maplibregl-popup-tip {
-  border-right-color: var(--popover);
+  border-right-color: var(--mui-palette-background-paper);
 }
 .maplibregl-map .maplibregl-popup-anchor-right .maplibregl-popup-tip {
-  border-left-color: var(--popover);
+  border-left-color: var(--mui-palette-background-paper);
 }
 
 .dark .maplibregl-ctrl-group {
-  background: var(--popover);
-  box-shadow: 0 0 0 1px var(--border);
+  background: var(--mui-palette-background-paper);
+  box-shadow: 0 0 0 1px var(--mui-palette-divider);
 }
 .dark .maplibregl-ctrl-group button + button {
-  border-top-color: var(--border);
+  border-top-color: var(--mui-palette-divider);
 }
 .dark .maplibregl-ctrl button .maplibregl-ctrl-icon {
   filter: invert(1) brightness(0.9);
@@ -179,10 +45,10 @@
 .dark .maplibregl-ctrl-attrib,
 .dark .maplibregl-ctrl-attrib.maplibregl-compact {
   background: rgb(22 28 36 / 0.85);
-  color: var(--muted-foreground);
+  color: var(--mui-palette-text-secondary);
 }
 .dark .maplibregl-ctrl-attrib a {
-  color: var(--foreground);
+  color: var(--mui-palette-text-primary);
 }
 .dark .maplibregl-ctrl-attrib-button {
   filter: invert(1);

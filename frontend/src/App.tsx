@@ -1,43 +1,54 @@
+import Alert from '@mui/material/Alert'
+import AlertTitle from '@mui/material/AlertTitle'
+import Box from '@mui/material/Box'
+import CircularProgress from '@mui/material/CircularProgress'
+import IconButton from '@mui/material/IconButton'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
+import Tooltip from '@mui/material/Tooltip'
+import Typography from '@mui/material/Typography'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, LoaderCircle } from 'lucide-react'
+import { ChartColumn, Check } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, createPlan, getHeatmap, getPlan } from '@/api/client'
-import type { StageTiming } from '@/api/types'
-import { MapLegend } from '@/components/map/MapLegend'
-import { TimeSlider } from '@/components/map/TimeSlider'
+import { ApiError, createPlan, getHeatmap, getPlan, type PlanProgress } from '@/api/client'
+import type { PlanInput, StageTiming } from '@/api/types'
 import { RecentTripsList, RecentTripsMenu } from '@/components/RecentTrips'
 import { ResultsPanel } from '@/components/ResultsPanel'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { TripForm } from '@/components/TripForm'
 import { TripSummary } from '@/components/TripSummary'
 import { useRecent } from '@/lib/recent'
+import { useSearchParam } from '@/lib/url'
 import { useUi } from '@/state/store'
 
-// The map (MapLibre is the largest dependency) loads in its own chunk, so the form shows first.
+// The map (MapLibre is the largest dependency, plus its legend and time slider) and the
+// Insights page load in their own chunks, so the form shows first.
 const MapView = lazy(() => import('@/components/map/MapView'))
-
-/** The open plan lives in the URL (?plan=<id>), so a plan can be shared and survives reloads. */
-function usePlanId(): [string | null, (id: string | null) => void] {
-  const read = () => new URLSearchParams(window.location.search).get('plan')
-  const [planId, setPlanId] = useState(read)
-  useEffect(() => {
-    const onPopState = () => setPlanId(read())
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [])
-  const update = useCallback((next: string | null) => {
-    const url = new URL(window.location.href)
-    if (next) url.searchParams.set('plan', next)
-    else url.searchParams.delete('plan')
-    window.history.pushState(null, '', url)
-    setPlanId(next)
-  }, [])
-  return [planId, update]
-}
+const InsightsPage = lazy(() => import('@/components/insights/InsightsPage'))
 
 export default function App() {
+  // The open plan (?plan=<id>) and page (?view=insights) live in the URL: shareable, and
+  // the browser's back button works.
+  const [planId, setPlanId] = useSearchParam('plan')
+  const [view, setView] = useSearchParam('view')
+  if (view === 'insights') {
+    return (
+      <Suspense fallback={<PageLoading />}>
+        <InsightsPage onBack={() => setView(null)} />
+      </Suspense>
+    )
+  }
+  return <Planner planId={planId} setPlanId={setPlanId} openInsights={() => setView('insights')} />
+}
+
+interface PlannerProps {
+  planId: string | null
+  setPlanId: (id: string | null) => void
+  openInsights: () => void
+}
+
+function Planner({ planId, setPlanId, openInsights }: PlannerProps) {
   const queryClient = useQueryClient()
-  const [planId, setPlanId] = usePlanId()
   const [fresh, setFresh] = useState<{ planId: string; timings: StageTiming[] } | null>(null)
   // With a plan open, the form folds into a one-line summary so the results start near the top.
   const [editing, setEditing] = useState(false)
@@ -60,8 +71,15 @@ export default function App() {
     retry: 1,
   })
 
+  const [progress, setProgress] = useState<PlanProgress[]>([])
   const create = useMutation({
-    mutationFn: createPlan,
+    // The server streams each stage as it starts; the notice shows them as they arrive.
+    mutationFn: (input: PlanInput) => {
+      setProgress([])
+      return createPlan(input, (step) =>
+        setProgress((steps) => [...steps.filter((s) => !(s.stage === 'routing' && step.stage === 'routes')), step]),
+      )
+    },
     onSuccess: ({ plan: created, timings }) => {
       queryClient.setQueryData(['plan', created.id], created)
       setFresh({ planId: created.id, timings })
@@ -100,19 +118,42 @@ export default function App() {
   const error = create.error ?? planQuery.error
 
   return (
-    <div className="flex h-dvh flex-col md:flex-row">
-      <aside className="order-2 flex min-h-0 flex-1 flex-col border-border bg-concrete md:order-1 md:w-[360px] md:flex-none lg:w-[420px] md:border-r">
-        <header className="border-b border-border px-5 pt-4 pb-4">
-          <div className="flex items-center gap-1">
-            <h1 className="mr-auto text-xl font-bold md:text-lg lg:text-xl">Weather-aware truck routing</h1>
+    <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, height: '100dvh' }}>
+      <Box
+        component="aside"
+        sx={{
+          order: { xs: 2, md: 1 },
+          flex: { xs: 1, md: 'none' },
+          width: { md: 360, lg: 420 },
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          bgcolor: 'concrete',
+          borderRight: { md: 1 },
+          borderColor: { md: 'divider' },
+        }}
+      >
+        <Box component="header" sx={{ px: 2.5, pt: 2, pb: 2, borderBottom: 1, borderColor: 'divider' }}>
+          <Stack direction="row" sx={{ alignItems: 'center', '& .MuiIconButton-root': { p: 0.75 } }}>
+            <Typography variant="h1" sx={{ mr: 'auto', fontSize: { xs: '1.0625rem', sm: '1.125rem' } }}>
+              Weather-aware truck routing
+            </Typography>
+            <Tooltip title="Insights">
+              <IconButton aria-label="Insights" onClick={openInsights}>
+                <ChartColumn size={20} />
+              </IconButton>
+            </Tooltip>
             <RecentTripsMenu currentId={plan?.id ?? null} onOpen={openPlan} />
             <ThemeToggle />
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Compares three truck routes by the forecast each stretch will have when the truck gets there.
-          </p>
-        </header>
-        <div ref={sidebar} className="flex-1 space-y-8 overflow-y-auto px-5 py-5">
+          </Stack>
+          {/* Explains the app on the empty form; once a plan is open the space goes to results. */}
+          {!plan && (
+            <Typography variant="body2" sx={{ mt: 0.5, color: 'text.secondary' }}>
+              Compares three truck routes by the forecast each stretch will have when the truck gets there.
+            </Typography>
+          )}
+        </Box>
+        <Stack ref={sidebar} spacing={4} sx={{ flex: 1, overflowY: 'auto', px: 2.5, py: 2.5 }}>
           {plan && !editing && !create.isPending ? (
             <TripSummary trip={plan.request} onEdit={() => setEditing(true)} onNew={startNewTrip} />
           ) : (
@@ -124,65 +165,78 @@ export default function App() {
               onCancel={plan ? () => setEditing(false) : undefined}
             />
           )}
-          {create.isPending && <PlanningNotice />}
+          {create.isPending && <PlanningNotice steps={progress} />}
           {error && !create.isPending && <ErrorNotice error={error} />}
-          {plan && !create.isPending && <ResultsPanel plan={plan} timings={timings} />}
+          {plan && !create.isPending && <ResultsPanel plan={plan} timings={timings} onReplan={(departureLocal) => create.mutate({ ...plan.request, departure_local: departureLocal })} />}
           {!plan && !planId && !create.isPending && <RecentTripsList onOpen={openPlan} />}
-        </div>
-      </aside>
+        </Stack>
+      </Box>
 
-      <main className="relative order-1 h-[58dvh] shrink-0 md:order-2 md:h-auto md:flex-1">
-        <Suspense fallback={<div className="size-full bg-muted" aria-label="Loading map" />}>
-          <MapView plan={plan} heatmap={heatmapQuery.data ?? null} />
+      <Box
+        component="main"
+        sx={{ position: 'relative', order: { xs: 1, md: 2 }, height: { xs: '58dvh', md: 'auto' }, flexShrink: 0, flex: { md: 1 } }}
+      >
+        <Suspense fallback={<Box sx={{ width: 1, height: 1, bgcolor: 'muted' }} aria-label="Loading map" />}>
+          <MapView plan={plan} heatmap={heatmapQuery.data ?? null} heatmapLoading={heatmapQuery.isFetching} />
         </Suspense>
-        {plan && (
-          <div className="absolute top-3 right-3 flex flex-col items-end">
-            <MapLegend hasHeatmap={Boolean(heatmapQuery.data)} />
-            {heatmapQuery.isFetching && (
-              <p className="mt-2 flex items-center gap-2 rounded-md bg-background/95 px-3 py-2 text-xs shadow">
-                <LoaderCircle className="size-3.5 animate-spin" /> Loading the 48-hour weather shading…
-              </p>
-            )}
-          </div>
-        )}
-        {plan && (
-          <div className="absolute inset-x-2 bottom-7 sm:inset-x-3 md:right-14 md:left-auto md:w-[min(560px,calc(100%-7rem))]">
-            <TimeSlider plan={plan} />
-          </div>
-        )}
-      </main>
-    </div>
+      </Box>
+    </Box>
   )
 }
 
-function PlanningNotice() {
+/** What the server is doing right now, from its streamed stages: done ones ticked, the
+ * current one spinning. Before the first stage arrives, a single line says what's coming. */
+function PlanningNotice({ steps }: { steps: PlanProgress[] }) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     const timer = window.setInterval(() => setSeconds((s) => s + 1), 1000)
     return () => window.clearInterval(timer)
   }, [])
+  const shown = steps.length ? steps : [{ stage: 'start', message: 'Finding truck routes' }]
   return (
-    <div className="flex gap-3 rounded-md border border-border bg-background p-4 text-sm" role="status">
-      <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-primary" />
-      <p>
-        Finding truck routes and checking the forecast at every checkpoint for the time the truck gets there.
-        This usually takes 3 to 8 seconds{seconds >= 2 ? ` (${seconds} s so far)` : ''}.
-      </p>
-    </div>
+    <Paper variant="outlined" role="status" aria-live="polite" sx={{ p: 2 }}>
+      <Stack component="ol" spacing={1} sx={{ m: 0, p: 0, listStyle: 'none' }}>
+        {shown.map((step, i) => {
+          const current = i === shown.length - 1
+          return (
+            <Stack component="li" key={step.stage} direction="row" spacing={1.25} sx={{ alignItems: 'flex-start' }}>
+              <Box sx={{ width: 18, height: 20, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+                {current ? (
+                  <CircularProgress size={15} thickness={5} aria-hidden />
+                ) : (
+                  <Check size={16} color="var(--mui-palette-risk-low)" aria-hidden />
+                )}
+              </Box>
+              <Typography variant="body2" sx={{ color: current ? 'text.primary' : 'text.secondary' }}>
+                {step.message}
+              </Typography>
+            </Stack>
+          )
+        })}
+      </Stack>
+      <Typography variant="caption" component="p" sx={{ color: 'text.secondary', mt: 1.25, ml: 3.6 }}>
+        Usually 3 to 8 seconds{seconds >= 2 ? `, ${seconds} s so far` : ''}.
+      </Typography>
+    </Paper>
   )
 }
 
 function ErrorNotice({ error }: { error: Error }) {
   const lines = error instanceof ApiError ? error.fieldMessages() : []
   return (
-    <div role="alert" className="flex gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm">
-      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
-      <div className="space-y-1">
-        <p className="font-semibold">{error.message}</p>
-        {lines.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-      </div>
-    </div>
+    <Alert severity="error" variant="outlined">
+      <AlertTitle sx={{ fontWeight: 600 }}>{error.message}</AlertTitle>
+      {lines.map((line) => (
+        <div key={line}>{line}</div>
+      ))}
+    </Alert>
+  )
+}
+
+function PageLoading() {
+  return (
+    <Box sx={{ display: 'grid', placeItems: 'center', height: '100dvh' }}>
+      <CircularProgress aria-label="Loading" />
+    </Box>
   )
 }

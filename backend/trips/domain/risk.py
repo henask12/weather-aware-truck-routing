@@ -17,8 +17,11 @@ Combining
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
 from enum import IntEnum
+from itertools import pairwise
+from typing import Any
 
 # Tolerance for floating-point noise, e.g. 0.07 + 0.03 == 0.09999999999999999.
 EPS = 1e-9
@@ -49,20 +52,63 @@ _LABELS = {
     RiskLevel.NO_TRAVEL: "No Travel",
 }
 
-# Inclusive lower edges of Moderate, High and Severe.
-WIND_EDGES_MPH = (25.0, 35.0, 45.0)
-RAIN_EDGES_IN_HR = (0.10, 0.25, 0.50)
-SNOW_EDGES_IN_HR = (0.5, 1.0, 2.0)
+RANKING_KEYS = ("no_travel_miles", "severe_miles", "high_miles", "avg_risk", "duration")
 
-# No Travel edges. Wind uses >=, rain and snow use > (as written in the brief).
-WIND_NO_TRAVEL_MPH = 55.0
-RAIN_NO_TRAVEL_IN_HR = 1.00
-SNOW_NO_TRAVEL_IN_HR = 3.0
 
-# Load rules: wind in the Severe band with a load above this becomes No Travel...
-LOAD_NO_TRAVEL_LB = 30_000
-# ...and wind in the High band with a load above this becomes Severe.
-LOAD_SEVERE_LB = 40_000
+@dataclass(frozen=True)
+class RiskRules:
+    """Every number the risk model and the ranking use. The defaults are the brief's.
+
+    Each threshold tuple holds the lower edges of Moderate, High, Severe and No Travel. Edge
+    semantics are fixed (module docstring): wind No Travel is inclusive (>= 55 mph), rain and
+    snow No Travel are exclusive (> 1.00 in/hr, > 3.0 in/hr). Override any of these with the
+    RISK_RULES setting (JSON); `from_mapping` validates what it is given.
+    """
+
+    wind_mph: tuple[float, float, float, float] = (25.0, 35.0, 45.0, 55.0)
+    rain_in_hr: tuple[float, float, float, float] = (0.10, 0.25, 0.50, 1.00)
+    snow_in_hr: tuple[float, float, float, float] = (0.5, 1.0, 2.0, 3.0)
+    # Wind in the Severe band with a load above this becomes No Travel...
+    load_no_travel_lb: float = 30_000
+    # ...and wind in the High band with a load above this becomes Severe.
+    load_severe_lb: float = 40_000
+    # Routes are compared on these, in order; the first difference decides.
+    ranking: tuple[str, ...] = RANKING_KEYS
+
+    def __post_init__(self) -> None:
+        for name in ("wind_mph", "rain_in_hr", "snow_in_hr"):
+            edges = getattr(self, name)
+            if len(edges) != 4 or any(e <= 0 for e in edges):
+                raise ValueError(f"{name}: give 4 positive thresholds (Moderate..No Travel)")
+            if any(b <= a for a, b in pairwise(edges)):
+                raise ValueError(f"{name}: thresholds must increase, got {list(edges)}")
+        if self.load_no_travel_lb <= 0 or self.load_severe_lb <= 0:
+            raise ValueError("load limits must be positive")
+        if sorted(self.ranking) != sorted(RANKING_KEYS):
+            raise ValueError(f"ranking must list each of {list(RANKING_KEYS)} once")
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, Any] | None) -> RiskRules:
+        """Rules from a (partial) mapping, e.g. parsed JSON; missing keys keep the defaults."""
+        values = dict(values or {})
+        unknown = set(values) - {f.name for f in fields(cls)}
+        if unknown:
+            raise ValueError(f"unknown risk rule settings: {sorted(unknown)}")
+        for name in ("wind_mph", "rain_in_hr", "snow_in_hr", "ranking"):
+            if name in values:
+                values[name] = tuple(values[name])
+        return cls(**values)
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON-ready: tuples become lists."""
+        out: dict[str, Any] = {}
+        for f in fields(self):
+            value = getattr(self, f.name)
+            out[f.name] = list(value) if isinstance(value, tuple) else value
+        return out
+
+
+DEFAULT_RULES = RiskRules()
 
 
 @dataclass(frozen=True)
@@ -85,46 +131,51 @@ class RiskAssessment:
     reason: str
 
 
-def _band(value: float, edges: tuple[float, float, float]) -> RiskLevel:
+def _band(value: float, edges: tuple[float, ...]) -> RiskLevel:
+    """Low, Moderate, High or Severe from the first three (inclusive) lower edges."""
     level = RiskLevel.LOW
-    for rank, edge in enumerate(edges, start=1):
+    for rank, edge in enumerate(edges[:3], start=1):
         if value >= edge - EPS:
             level = RiskLevel(rank)
     return level
 
 
-def classify_wind(mph: float) -> RiskLevel:
-    if mph >= WIND_NO_TRAVEL_MPH - EPS:
+def classify_wind(mph: float, rules: RiskRules = DEFAULT_RULES) -> RiskLevel:
+    if mph >= rules.wind_mph[3] - EPS:
         return RiskLevel.NO_TRAVEL
-    return _band(mph, WIND_EDGES_MPH)
+    return _band(mph, rules.wind_mph)
 
 
-def classify_rain(in_hr: float) -> RiskLevel:
-    if in_hr > RAIN_NO_TRAVEL_IN_HR + EPS:
+def classify_rain(in_hr: float, rules: RiskRules = DEFAULT_RULES) -> RiskLevel:
+    if in_hr > rules.rain_in_hr[3] + EPS:
         return RiskLevel.NO_TRAVEL
-    return _band(in_hr, RAIN_EDGES_IN_HR)
+    return _band(in_hr, rules.rain_in_hr)
 
 
-def classify_snow(in_hr: float) -> RiskLevel:
-    if in_hr > SNOW_NO_TRAVEL_IN_HR + EPS:
+def classify_snow(in_hr: float, rules: RiskRules = DEFAULT_RULES) -> RiskLevel:
+    if in_hr > rules.snow_in_hr[3] + EPS:
         return RiskLevel.NO_TRAVEL
-    return _band(in_hr, SNOW_EDGES_IN_HR)
+    return _band(in_hr, rules.snow_in_hr)
 
 
-def apply_load_rules(wind_level: RiskLevel, load_lb: float) -> RiskLevel:
+def apply_load_rules(
+    wind_level: RiskLevel, load_lb: float, rules: RiskRules = DEFAULT_RULES
+) -> RiskLevel:
     """Raise the wind level for heavy loads. Never lowers it."""
-    if wind_level == RiskLevel.SEVERE and load_lb > LOAD_NO_TRAVEL_LB:
+    if wind_level == RiskLevel.SEVERE and load_lb > rules.load_no_travel_lb:
         return RiskLevel.NO_TRAVEL
-    if wind_level == RiskLevel.HIGH and load_lb > LOAD_SEVERE_LB:
+    if wind_level == RiskLevel.HIGH and load_lb > rules.load_severe_lb:
         return RiskLevel.SEVERE
     return wind_level
 
 
-def assess(sample: WeatherSample, load_lb: float) -> RiskAssessment:
-    base_wind = classify_wind(sample.wind_mph)
-    wind = apply_load_rules(base_wind, load_lb)
-    rain = classify_rain(sample.rain_in_hr)
-    snow = classify_snow(sample.snow_in_hr)
+def assess(
+    sample: WeatherSample, load_lb: float, rules: RiskRules = DEFAULT_RULES
+) -> RiskAssessment:
+    base_wind = classify_wind(sample.wind_mph, rules)
+    wind = apply_load_rules(base_wind, load_lb, rules)
+    rain = classify_rain(sample.rain_in_hr, rules)
+    snow = classify_snow(sample.snow_in_hr, rules)
     level = max(wind, rain, snow)
     load_rule_applied = wind != base_wind
     return RiskAssessment(

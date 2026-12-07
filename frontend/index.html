@@ -6,14 +6,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <script>
-      // Apply the saved or system theme before first paint, so dark mode never flashes white.
+      // Apply the saved (MUI mode: light, dark or system) or system theme before first paint,
+      // so dark mode never flashes white. MUI takes over once React starts.
       try {
-        var theme = localStorage.getItem('spotter-theme')
-        if (theme !== 'light' && theme !== 'dark') {
-          theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        var mode = localStorage.getItem('spotter-theme')
+        if (mode !== 'light' && mode !== 'dark') {
+          mode = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
         }
-        document.documentElement.classList.toggle('dark', theme === 'dark')
-        document.documentElement.style.colorScheme = theme
+        document.documentElement.classList.add(mode)
+        document.documentElement.style.colorScheme = mode
       } catch (e) {}
     </script>
     <title>Weather-Aware Truck Routing</title>

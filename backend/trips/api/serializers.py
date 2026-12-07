@@ -9,10 +9,9 @@ from trips.domain.geo import haversine_m
 from trips.domain.sampling import ALLOWED_INTERVALS_MI
 from trips.domain.units import miles_to_meters
 from trips.providers.base import Place
-from trips.services.plans import PlanRequest
+from trips.services.plans import MAX_DAYS_AHEAD, PlanRequest
 
 # Forecasts must cover departure plus the drive; Open-Meteo's horizon is 16 days.
-MAX_DAYS_AHEAD = 5
 PAST_GRACE = timedelta(hours=1)
 MIN_TRIP_MI = 1
 MAX_LOAD_LB = 100_000

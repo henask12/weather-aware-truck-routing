@@ -129,3 +129,14 @@ def test_three_routes_get_ranks_1_to_3():
 def test_single_route():
     ranking = rank_routes([route("A", [L, L])])
     assert ranking.routes[0].reason == "Only route available."
+
+
+def test_a_different_ranking_order_changes_the_pick():
+    fast_but_high = route("A", [L, H, H, L, L])
+    slow_and_calm = route("B", [L, L, L, L, L], hours=3)
+    assert rank_routes([fast_but_high, slow_and_calm]).routes[0].risk.route_id == "B"
+    time_first = ("duration", "no_travel_miles", "severe_miles", "high_miles", "avg_risk")
+    ranking = rank_routes([fast_but_high, slow_and_calm], time_first)
+    assert ranking.routes[0].risk.route_id == "A"
+    assert ranking.routes[0].reason == "1 h 0 min faster than Route B."
+    assert ranking.routes[1].reason == "1 h 0 min slower than Route A."

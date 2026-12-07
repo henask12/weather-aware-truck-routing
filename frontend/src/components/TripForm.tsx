@@ -1,16 +1,27 @@
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import IconButton from '@mui/material/IconButton'
+import Stack from '@mui/material/Stack'
+import ToggleButton from '@mui/material/ToggleButton'
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup'
+import Tooltip from '@mui/material/Tooltip'
+import Typography from '@mui/material/Typography'
+import { useQuery } from '@tanstack/react-query'
 import { ArrowDownUp } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
-import { getTimezone } from '@/api/client'
-import type { Interval, Place, PlanInput } from '@/api/types'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
+import { getRules, getTimezone } from '@/api/client'
+import type { Interval, Place, PlanInput, RiskRules } from '@/api/types'
+import { Field } from '@/components/Field'
 import { PlaceInput } from '@/components/PlaceInput'
 import { EXAMPLES, type Example } from '@/lib/examples'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Segmented } from '@/components/ui/segmented'
+import { loadHint, loadPresets } from '@/lib/rules'
 import { browserTimeZone, defaultDepartureLocal, localInputValue, zoneAbbreviation } from '@/lib/time'
 
-const LOAD_PRESETS = [20_000, 35_000, 45_000]
+const DeparturePicker = lazy(() => import('@/components/DeparturePicker'))
 const MAX_LOAD_LB = 100_000
+const INTERVALS: Interval[] = [10, 25, 50]
 
 interface TripFormProps {
   initial: PlanInput | null
@@ -35,6 +46,8 @@ export function TripForm({ initial, pending, onSubmit, onCancel }: TripFormProps
   const [problems, setProblems] = useState<string[]>([])
   const [submitted, setSubmitted] = useState(false)
   const [openedAt] = useState(() => Date.now() / 1000)
+  // The thresholds this server scores with (configurable), for the load hint and presets.
+  const rules = useQuery({ queryKey: ['rules'], queryFn: getRules, staleTime: Infinity }).data
 
   // Departures are entered in the origin's local time, so look up its time zone.
   useEffect(() => {
@@ -46,7 +59,7 @@ export function TripForm({ initial, pending, onSubmit, onCancel }: TripFormProps
         setTimezone(info.timezone)
         if (!departureEdited) setDeparture(defaultDepartureLocal(info.timezone))
       })
-      .catch(() => undefined) // keep the browser's zone; the label says which zone is used
+      .catch(() => undefined) // keep the browser's zone; the helper text says which zone is used
     return () => {
       cancelled = true
     }
@@ -73,14 +86,7 @@ export function TripForm({ initial, pending, onSubmit, onCancel }: TripFormProps
     const found = validate()
     setProblems(found)
     if (found.length || !origin || !destination) return
-    onSubmit({
-      origin,
-      destination,
-      departure_local: departure,
-      timezone,
-      load_lb: Number(load),
-      interval_mi: interval,
-    })
+    onSubmit({ origin, destination, departure_local: departure, timezone, load_lb: Number(load), interval_mi: interval })
   }
 
   function runExample(example: Example) {
@@ -103,136 +109,155 @@ export function TripForm({ initial, pending, onSubmit, onCancel }: TripFormProps
   }
 
   const zone = zoneAbbreviation(openedAt, timezone)
+  const departureHelp = `Local time at the start (${zone}, ${timezone.replaceAll('_', ' ')})`
   return (
-    <form onSubmit={submit} noValidate className="space-y-4">
-      <div className="relative space-y-1">
-        <PlaceInput
-          id="origin"
-          label="From"
-          placeholder="City or address"
-          value={origin}
-          onChange={setOrigin}
-          invalid={submitted && !origin}
-        />
+    <Stack component="form" onSubmit={submit} noValidate spacing={2.5}>
+      {/* Full-width fields like the rest of the form; the swap button sits centred on the gap between them. */}
+      <Stack spacing={2} sx={{ position: 'relative' }}>
+        <PlaceInput id="origin" label="From" value={origin} onChange={setOrigin} invalid={submitted && !origin} />
         <PlaceInput
           id="destination"
           label="To"
-          placeholder="City or address"
           value={destination}
           onChange={setDestination}
           invalid={submitted && !destination}
         />
-        <Button
-          variant="ghost"
-          size="icon"
-          className="absolute top-[3.4rem] right-1 size-8 bg-background"
-          aria-label="Swap start and destination"
-          onClick={() => {
-            setOrigin(destination)
-            setDestination(origin)
-          }}
-        >
-          <ArrowDownUp />
-        </Button>
-      </div>
+        <Tooltip title="Swap start and destination">
+          <IconButton
+            size="small"
+            aria-label="Swap start and destination"
+            onClick={() => {
+              setOrigin(destination)
+              setDestination(origin)
+            }}
+            sx={{
+              position: 'absolute',
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              zIndex: 1,
+              border: 1,
+              borderColor: 'divider',
+              bgcolor: 'background.paper',
+              boxShadow: 1,
+              '&:hover': { bgcolor: 'muted' },
+            }}
+          >
+            <ArrowDownUp size={16} />
+          </IconButton>
+        </Tooltip>
+      </Stack>
 
-      <div>
-        <label htmlFor="departure" className="mb-1 block text-sm font-semibold">
-          Departure
-        </label>
-        <Input
-          id="departure"
-          type="datetime-local"
+      {/* MUI's date-time picker loads on demand (its own chunk); a plain field holds the place. */}
+      <Suspense
+        fallback={<Field id="departure" label="Departure" value={departure} helperText={departureHelp} readOnly />}
+      >
+        <DeparturePicker
           value={departure}
-          onChange={(event) => {
-            setDeparture(event.target.value)
+          timeZone={timezone}
+          helperText={departureHelp}
+          onChange={(next) => {
+            setDeparture(next)
             setDepartureEdited(true)
           }}
         />
-        <p className="mt-1 text-xs text-muted-foreground">
-          Local time at the start ({zone}, {timezone.replaceAll('_', ' ')})
-        </p>
-      </div>
+      </Suspense>
 
-      <div>
-        <label htmlFor="load" className="mb-1 block text-sm font-semibold">
-          Load weight (lb)
-        </label>
-        <div className="flex gap-2">
-          <Input
-            id="load"
-            inputMode="numeric"
-            value={load}
-            onChange={(event) => setLoad(event.target.value.replace(/[^\d]/g, ''))}
-            className="w-28"
-            aria-describedby="load-hint"
-          />
-          {LOAD_PRESETS.map((preset) => (
-            <Button
-              key={preset}
-              variant={Number(load) === preset ? 'primary' : 'outline'}
-              size="sm"
-              className="h-10 flex-1 px-2"
-              onClick={() => setLoad(String(preset))}
-            >
-              {preset.toLocaleString('en-US')}
-            </Button>
-          ))}
-        </div>
-        <p id="load-hint" className="mt-1 text-xs text-muted-foreground">
-          Heavy loads raise wind risk: over 40,000 lb, 35–44 mph is Severe; over 30,000 lb, 45–54 mph is No
-          Travel.
-        </p>
-      </div>
+      <LoadField load={load} setLoad={setLoad} rules={rules} />
 
-      <div>
-        <span id="interval-label" className="mb-1 block text-sm font-semibold">
+      <Box>
+        <Typography id="interval-label" variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>
           Check the weather every
-        </span>
-        <Segmented
-          label="Checkpoint interval"
-          value={String(interval)}
-          onChange={(value) => setCheckpointInterval(Number(value) as Interval)}
-          options={[
-            { value: '10', label: '10 mi' },
-            { value: '25', label: '25 mi' },
-            { value: '50', label: '50 mi' },
-          ]}
-          className="w-full"
-        />
-      </div>
+        </Typography>
+        <ToggleButtonGroup
+          exclusive
+          fullWidth
+          value={interval}
+          onChange={(_, next: Interval | null) => next && setCheckpointInterval(next)}
+          aria-labelledby="interval-label"
+        >
+          {INTERVALS.map((miles) => (
+            <ToggleButton key={miles} value={miles}>
+              {miles} mi
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+      </Box>
 
       {problems.length > 0 && (
-        <ul className="space-y-1 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert">
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
+        <Alert severity="error" variant="outlined">
+          <Box component="ul" sx={{ m: 0, pl: 2 }}>
+            {problems.map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </Box>
+        </Alert>
       )}
 
-      <div className="flex gap-2">
-        <Button type="submit" size="lg" className="flex-1" disabled={pending}>
+      <Stack direction="row" spacing={1}>
+        <Button type="submit" variant="contained" size="large" fullWidth loading={pending} loadingPosition="start">
           {pending ? 'Planning routes…' : 'Plan routes'}
         </Button>
         {onCancel && !pending && (
-          <Button variant="outline" size="lg" onClick={onCancel}>
+          <Button variant="outlined" size="large" onClick={onCancel}>
             Cancel
           </Button>
         )}
-      </div>
+      </Stack>
 
       {!initial && (
-        <div className="text-sm">
-          <p className="mb-2 text-muted-foreground">Or try an example trip:</p>
-          <div className="flex flex-wrap gap-2">
+        <Box>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mb: 1 }}>
+            Or try an example trip:
+          </Typography>
+          <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
             {EXAMPLES.map((example) => (
-              <Button key={example.name} variant="outline" size="sm" disabled={pending} onClick={() => runExample(example)}>
-                {example.name}
-              </Button>
+              <Chip
+                key={example.name}
+                label={example.name}
+                variant="outlined"
+                disabled={pending}
+                onClick={() => runExample(example)}
+              />
             ))}
-          </div>
-        </div>
+          </Stack>
+        </Box>
       )}
-    </form>
+    </Stack>
+  )
+}
+
+function LoadField({ load, setLoad, rules }: { load: string; setLoad: (value: string) => void; rules?: RiskRules }) {
+  const presets = loadPresets(rules)
+  const pounds = Number(load)
+  return (
+    <Box>
+      <Stack direction="row" spacing={1}>
+        <Field
+          id="load"
+          label="Load (lb)"
+          value={load}
+          onChange={(event) => setLoad(event.target.value.replace(/[^\d]/g, ''))}
+          sx={{ width: 118, flexShrink: 0 }}
+          slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-describedby': 'load-hint' } }}
+        />
+        <ToggleButtonGroup
+          exclusive
+          fullWidth
+          value={presets.includes(pounds) ? pounds : null}
+          onChange={(_, next: number | null) => next && setLoad(String(next))}
+          aria-label="Common loads"
+        >
+          {presets.map((preset) => (
+            <ToggleButton key={preset} value={preset} sx={{ px: 0.5 }}>
+              {preset.toLocaleString('en-US')}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+      </Stack>
+      <Typography id="load-hint" variant="caption" component="p" sx={{ color: 'text.secondary', mt: 0.75, mx: 1.75 }}>
+        {loadHint(rules)}
+      </Typography>
+    </Box>
   )
 }
