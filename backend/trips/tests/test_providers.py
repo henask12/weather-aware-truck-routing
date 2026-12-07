@@ -305,6 +305,39 @@ def test_tomtom_geocode_encodes_the_query():
     assert place.label == "Chicago, IL"
 
 
+@respx.mock
+def test_tomtom_geocode_searches_worldwide_and_names_the_country_outside_the_us():
+    route = respx.get(url__startswith=f"{BASE_URL}/search/2/search/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "position": {"lat": -1.29, "lon": 36.82},
+                        "address": {
+                            "freeformAddress": "Nairobi, Nairobi",
+                            "country": "Kenya",
+                            "countryCode": "KE",
+                        },
+                    },
+                    {
+                        "position": {"lat": 39.74, "lon": -104.99},
+                        "address": {
+                            "freeformAddress": "Denver, CO",
+                            "country": "United States",
+                            "countryCode": "US",
+                        },
+                    },
+                ]
+            },
+        )
+    )
+    nairobi, denver = run(lambda c: TomTomProvider("k").geocode(c, "nairobi"))
+    assert "countrySet" not in route.calls.last.request.url.params
+    assert nairobi.label == "Nairobi, Kenya"
+    assert denver.label == "Denver, CO"
+
+
 # --- Open-Meteo ------------------------------------------------------------------------------
 
 T0 = 1_765_000_800

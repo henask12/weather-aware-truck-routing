@@ -143,6 +143,7 @@ async def create_plan(
                 levels.append(None)
                 entry.update(level=None, reason="Weather unavailable for this time and place")
                 entry.update(wind_mph=None, gust_mph=None, rain_in_hr=None, snow_in_hr=None)
+                entry.update(wind_level=None, rain_level=None, snow_level=None)
                 entry["load_rule_applied"] = False
             else:
                 assessment = assess(sample, request.load_lb)
@@ -154,6 +155,10 @@ async def create_plan(
                     gust_mph=sample.gust_mph,
                     rain_in_hr=sample.rain_in_hr,
                     snow_in_hr=sample.snow_in_hr,
+                    # Each condition's own level (wind after the load rules), for the map popup.
+                    wind_level=assessment.wind_level.key,
+                    rain_level=assessment.rain_level.key,
+                    snow_level=assessment.snow_level.key,
                     load_rule_applied=assessment.load_rule_applied,
                 )
             checkpoint_payload.append(entry)

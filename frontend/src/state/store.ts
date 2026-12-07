@@ -1,3 +1,4 @@
+import type { ViewState } from 'react-map-gl/maplibre'
 import { create } from 'zustand'
 import type { HeatLayer } from '@/lib/heatmap'
 
@@ -13,6 +14,9 @@ interface UiState {
   hours: number // slider position: hours after departure
   playing: boolean
   heatLayer: HeatLayer | 'off'
+  // Last map camera. Nothing subscribes to it: it's read when the map remounts (theme switch).
+  camera: Partial<ViewState> | null
+  setCamera: (camera: Partial<ViewState>) => void
   selectRoute: (id: string | null) => void
   hoverRoute: (id: string | null) => void
   focusCheckpoint: (value: { routeId: string; index: number } | null) => void
@@ -29,6 +33,8 @@ export const useUi = create<UiState>((set) => ({
   hours: 0,
   playing: false,
   heatLayer: 'risk',
+  camera: null,
+  setCamera: (camera) => set({ camera }),
   selectRoute: (id) => set({ selectedRouteId: id }),
   hoverRoute: (id) => set({ hoveredRouteId: id }),
   focusCheckpoint: (value) => set({ focusedCheckpoint: value }),

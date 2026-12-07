@@ -80,7 +80,6 @@ class TomTomProvider:
         url = f"{BASE_URL}/search/2/search/{quote(query, safe='')}.json"
         params = {
             "key": self.api_key,
-            "countrySet": "US,CA",
             "limit": str(limit),
             "typeahead": "true",
             "language": "en-US",
@@ -138,6 +137,20 @@ def parse_geocode(payload: dict[str, Any]) -> list[Place]:
         position = result.get("position")
         if not position:
             continue
-        label = result.get("address", {}).get("freeformAddress", "")
-        places.append(Place(lat=position["lat"], lon=position["lon"], label=label))
+        address = result.get("address", {})
+        label = address.get("freeformAddress", "")
+        # "Denver, CO" is clear on its own; elsewhere add the country ("Nairobi, Kenya").
+        country = address.get("country", "")
+        if address.get("countryCode") != "US" and country and country not in label:
+            label = f"{label}, {country}" if label else country
+        places.append(Place(lat=position["lat"], lon=position["lon"], label=_dedupe(label)))
     return places
+
+
+def _dedupe(label: str) -> str:
+    """Drop a part that repeats the one before it: "Nairobi, Nairobi, Kenya" -> "Nairobi, Kenya"."""
+    parts: list[str] = []
+    for part in (p.strip() for p in label.split(",")):
+        if part and (not parts or part.casefold() != parts[-1].casefold()):
+            parts.append(part)
+    return ", ".join(parts)

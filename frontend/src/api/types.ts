@@ -22,6 +22,11 @@ export interface Checkpoint {
   gust_mph: number | null
   rain_in_hr: number | null
   snow_in_hr: number | null
+  // Each condition's own level (wind after the load rules). Absent on plans saved before
+  // these fields existed.
+  wind_level?: RiskKey | null
+  rain_level?: RiskKey | null
+  snow_level?: RiskKey | null
   load_rule_applied: boolean
 }
 

@@ -26,11 +26,11 @@ describe('ApiError', () => {
   it('flattens nested field errors into readable lines', () => {
     const error = new ApiError(400, 'invalid_request', 'Some fields need fixing.', {
       departure_local: ['Departure is in the past.'],
-      origin: { lat: ['Only places in the US and Canada are supported.'] },
+      origin: { lat: ['Ensure this value is less than or equal to 90.'] },
     })
     expect(error.fieldMessages()).toEqual([
       'departure_local: Departure is in the past.',
-      'origin: lat: Only places in the US and Canada are supported.',
+      'origin: lat: Ensure this value is less than or equal to 90.',
     ])
   })
 })

@@ -45,8 +45,8 @@ export function TimeSlider({ plan }: { plan: Plan }) {
   const tz = plan.request.timezone
 
   return (
-    <div className="rounded-lg border border-border bg-background/95 px-4 pt-3 pb-2 shadow-lg backdrop-blur">
-      <div className="mb-2 flex items-center gap-3">
+    <div className="rounded-lg border border-border bg-background/95 px-3 pt-2 pb-1.5 shadow-lg backdrop-blur sm:px-4 sm:pt-3 sm:pb-2">
+      <div className="mb-1.5 flex items-center gap-3 sm:mb-2">
         <Button
           size="icon"
           variant="primary"
@@ -88,7 +88,7 @@ export function TimeSlider({ plan }: { plan: Plan }) {
             />
           )}
         </Slider.Track>
-        <Slider.Thumb className="block size-4 rounded-full border-2 border-primary bg-white shadow" aria-label="Hours after departure" />
+        <Slider.Thumb className="block size-4 rounded-full border-2 border-primary bg-background shadow" aria-label="Hours after departure" />
       </Slider.Root>
       <div className="relative mt-1 h-4 text-[10px] text-muted-foreground" aria-hidden>
         {TICKS.map((tick) => (

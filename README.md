@@ -35,7 +35,7 @@ API docs (OpenAPI): http://localhost:8000/api/docs/
 
 ## How a plan is computed
 
-1. Geocode origin and destination (US and Canada).
+1. Geocode origin and destination (anywhere the routing provider covers).
 2. Request truck routes with the departure time and gross weight (HERE or TomTom).
 3. Keep 3 distinct routes: the fastest, detour corridors on each side and the provider's own
    alternatives, requested in parallel (see "Three distinct routes").
@@ -138,7 +138,14 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
 - **Time slider (0-48 h):** scrub or play. A truck marker on each route moves to where it would
   be at that hour, and the corridor heatmap shows risk for this load, sustained wind, or
   rain/snow at that hour, with a colour scale for each.
-- **Sharing:** every plan has a URL (`?plan=<id>`); the copy-link button shares it.
+- **Checkpoint details:** hover any checkpoint on any route for its ETA and the wind, rain and
+  snow there, each with its own level and any load rule spelled out. Clicking one (on the map
+  or in the list) also moves the slider to that ETA.
+- **Trips:** plan anywhere the routing provider covers (not only the US). Every plan has a URL
+  (`?plan=<id>`) and a copy-link button; New trip starts over, and recent trips (kept in this
+  browser) reopen in one click from the header.
+- **Light and dark mode:** follows the system setting, with a toggle that is remembered. The
+  dark theme has its own basemap and a brighter risk palette so every level reads on it.
 
 ### Performance
 

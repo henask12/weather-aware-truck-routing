@@ -131,7 +131,7 @@ export function PlaceInput({ id, label, placeholder, value, onChange, invalid }:
       )}
       <p className="mt-1 min-h-4 text-xs text-muted-foreground" aria-live="polite">
         {searching && status === 'loading' && 'Searching…'}
-        {searching && status === 'empty' && 'No matching places in the US or Canada.'}
+        {searching && status === 'empty' && 'No matching places. Try a city name or a fuller address.'}
         {searching && status === 'error' && 'Place search is unavailable right now.'}
       </p>
     </div>

@@ -77,25 +77,37 @@
   --risk-unknown: #9a9a9a;
 }
 
+/* Night interstate: blue-black asphalt panels, a brighter signal blue, and a risk palette
+   lifted so every level stands out on the dark map. */
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --background: #161c24;
+  --foreground: #e6eaf0;
+  --card: #161c24;
+  --card-foreground: #e6eaf0;
+  --popover: #1b222c;
+  --popover-foreground: #e6eaf0;
+  --primary: #6f9cf2;
+  --primary-foreground: #0b1424;
+  --secondary: #222a35;
+  --secondary-foreground: #e6eaf0;
+  --muted: #212935;
+  --muted-foreground: #9aa5b3;
+  --accent: #222a35;
+  --accent-foreground: #e6eaf0;
+  --destructive: #ff6b6b;
+  --border: #2b3441;
+  --input: #3a4555;
+  --ring: #8fb3f6;
+
+  --concrete: #10151b;
+  --ink: #e6eaf0;
+
+  --risk-low: #3dbb72;
+  --risk-moderate: #f2c94c;
+  --risk-high: #ff9442;
+  --risk-severe: #ff5468;
+  --risk-no-travel: #c77dea;
+  --risk-unknown: #8a94a3;
 }
 
 @layer base {
@@ -121,11 +133,57 @@
   }
 }
 
-/* MapLibre popups in the app's type and colours. */
-.maplibregl-popup-content {
+/* MapLibre popups and controls in the app's type and colours, in both themes. MapLibre's own
+   stylesheet loads later (with the map chunk), so these rules carry .maplibregl-map to win. */
+.maplibregl-map .maplibregl-popup-content {
   font-family: var(--font-sans);
-  color: var(--ink);
-  border-radius: 0.5rem;
+  color: var(--popover-foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
   padding: 0.75rem 0.875rem;
-  box-shadow: 0 6px 24px rgb(28 36 48 / 0.18);
+  box-shadow: 0 8px 28px rgb(12 16 22 / 0.22);
+}
+.maplibregl-map .maplibregl-popup-close-button {
+  color: var(--muted-foreground);
+  font-size: 1.1rem;
+  padding: 0 0.4rem;
+}
+.maplibregl-map .maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-map .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-map .maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: var(--popover);
+}
+.maplibregl-map .maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.maplibregl-map .maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-map .maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: var(--popover);
+}
+.maplibregl-map .maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--popover);
+}
+.maplibregl-map .maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--popover);
+}
+
+.dark .maplibregl-ctrl-group {
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.dark .maplibregl-ctrl-group button + button {
+  border-top-color: var(--border);
+}
+.dark .maplibregl-ctrl button .maplibregl-ctrl-icon {
+  filter: invert(1) brightness(0.9);
+}
+.dark .maplibregl-ctrl-attrib,
+.dark .maplibregl-ctrl-attrib.maplibregl-compact {
+  background: rgb(22 28 36 / 0.85);
+  color: var(--muted-foreground);
+}
+.dark .maplibregl-ctrl-attrib a {
+  color: var(--foreground);
+}
+.dark .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
 }

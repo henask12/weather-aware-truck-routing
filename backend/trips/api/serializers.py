@@ -18,15 +18,9 @@ MIN_TRIP_MI = 1
 MAX_LOAD_LB = 100_000
 
 
-NORTH_AMERICA_ONLY = {
-    "min_value": "Only places in the US and Canada are supported.",
-    "max_value": "Only places in the US and Canada are supported.",
-}
-
-
 class PlaceSerializer(serializers.Serializer):
-    lat = serializers.FloatField(min_value=14, max_value=84, error_messages=NORTH_AMERICA_ONLY)
-    lon = serializers.FloatField(min_value=-170, max_value=-50, error_messages=NORTH_AMERICA_ONLY)
+    lat = serializers.FloatField(min_value=-90, max_value=90)
+    lon = serializers.FloatField(min_value=-180, max_value=180)
     label = serializers.CharField(max_length=200, allow_blank=True, default="")
 
 

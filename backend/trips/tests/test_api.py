@@ -128,7 +128,7 @@ def test_unknown_plan_is_404(client):
         ({"departure_local": "2020-01-01T06:00"}, "departure_local"),
         ({"departure_local": tomorrow_local() + "+00:00"}, "departure_local"),
         ({"destination": {"lat": ORIGIN[0], "lon": ORIGIN[1]}}, "destination"),
-        ({"origin": {"lat": 51.5, "lon": -0.12}}, "origin"),
+        ({"origin": {"lat": 95, "lon": -0.12}}, "origin"),
     ],
 )
 def test_validation_errors(client, routing, weather, overrides, field):
@@ -137,6 +137,12 @@ def test_validation_errors(client, routing, weather, overrides, field):
     data = response.json()
     assert data["error"] == "invalid_request"
     assert field in data["fields"]
+
+
+def test_places_anywhere_in_the_world_are_accepted(client, routing, weather):
+    london = {"lat": 51.5074, "lon": -0.1278, "label": "London, United Kingdom"}
+    response = client.post("/api/plans", body(origin=london), format="json")
+    assert response.status_code == 201
 
 
 def test_departure_too_far_ahead(client, routing, weather):

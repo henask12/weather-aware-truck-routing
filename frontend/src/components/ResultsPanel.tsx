@@ -1,11 +1,11 @@
-import { AlertTriangle, Check, Link2 } from 'lucide-react'
+import { AlertTriangle, Check, Link2, Star } from 'lucide-react'
 import { useState } from 'react'
 import type { Checkpoint, Plan, PlanRoute, StageTiming } from '@/api/types'
 import { LevelTag } from '@/components/LevelTag'
 import { RoadShields } from '@/components/RoadShield'
 import { Button } from '@/components/ui/button'
 import { formatDuration, formatMiles } from '@/lib/format'
-import { RISK_LEVELS, riskColor, riskLabel } from '@/lib/risk'
+import { RISK_LEVELS, riskLabel, riskVar } from '@/lib/risk'
 import { formatDateTime, formatEta } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/state/store'
@@ -96,7 +96,8 @@ function RouteRow({ route, timeZone, selected }: { route: PlanRoute; timeZone: s
         onBlur={() => hoverRoute(null)}
         className={cn(
           'relative w-full px-4 py-3 text-left transition-colors hover:bg-muted/60',
-          selected && 'bg-primary/5 before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-primary',
+          route.recommended && 'bg-primary/[0.04]',
+          selected && 'bg-primary/10 before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-primary',
         )}
       >
         <div className="flex items-center gap-3">
@@ -108,7 +109,14 @@ function RouteRow({ route, timeZone, selected }: { route: PlanRoute; timeZone: s
           >
             {route.id}
           </span>
-          <RoadShields names={route.road_names} />
+          <span className="flex min-w-0 flex-col items-start gap-1">
+            {route.recommended && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-primary px-2 py-0.5 text-[11px] font-bold text-primary-foreground">
+                <Star className="size-3 fill-current" aria-hidden /> Recommended
+              </span>
+            )}
+            <RoadShields names={route.road_names} />
+          </span>
           <span className="ml-auto text-right text-sm leading-tight">
             <span className="block font-semibold">{formatDuration(route.duration_s)}</span>
             <span className="block text-muted-foreground">{formatMiles(route.distance_mi)}</span>
@@ -139,7 +147,7 @@ function RiskStrip({ route, className }: { route: PlanRoute; className?: string 
       {route.checkpoints.map((cp) => (
         <span
           key={cp.index}
-          style={{ width: `${(cp.covered_mi / route.distance_mi) * 100}%`, background: riskColor(cp.level) }}
+          style={{ width: `${(cp.covered_mi / route.distance_mi) * 100}%`, background: riskVar(cp.level) }}
         />
       ))}
     </div>

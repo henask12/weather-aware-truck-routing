@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Heatmap } from '@/api/types'
-import { decodeHeatmap, framePosition, ramp, renderFrame } from './heatmap'
+import { decodeHeatmap, framePosition, ramp, renderFrame, riskStop } from './heatmap'
 
 const b64 = (bytes: number[]) => Buffer.from(bytes).toString('base64')
 const b64u16 = (values: number[]) => {
@@ -52,16 +52,17 @@ describe('renderFrame', () => {
     const out = new Uint8ClampedArray(3 * 2 * 4)
     renderFrame(data, 'risk', 0, out)
     expect(pixel(out, 0)).toEqual([0, 0, 0, 0])
-    expect(pixel(out, 1)).toEqual([46, 158, 91, 45]) // Low
-    expect(pixel(out, 4)).toEqual([91, 26, 110, 235]) // No Travel
+    expect(pixel(out, 1)).toEqual(riskStop(0)) // Low: tinted, so the corridor shows
+    expect(pixel(out, 1)[3]).toBeGreaterThanOrEqual(90)
+    expect(pixel(out, 4)).toEqual(riskStop(4)) // No Travel
   })
 
   it('blends between hours and falls back to the known side', () => {
     const data = decodeHeatmap(meta)
     const out = new Uint8ClampedArray(3 * 2 * 4)
     renderFrame(data, 'risk', 0.5, out)
-    expect(pixel(out, 1)).toEqual([227, 181, 5, 150]) // halfway Low -> High = Moderate
-    expect(pixel(out, 4)).toEqual([91, 26, 110, 235]) // frame 1 unknown: keep No Travel
+    expect(pixel(out, 1)).toEqual(riskStop(1)) // halfway Low -> High = Moderate
+    expect(pixel(out, 4)).toEqual(riskStop(4)) // frame 1 unknown: keep No Travel
   })
 
   it('shows the stronger of rain and snow on the precipitation layer', () => {
@@ -69,7 +70,19 @@ describe('renderFrame', () => {
     const out = new Uint8ClampedArray(3 * 2 * 4)
     renderFrame(data, 'precip', 1, out)
     expect(pixel(out, 1)).toEqual([80, 10, 120, 240]) // 1.0 in/hr of rain
-    expect(pixel(out, 4)).toEqual([95, 45, 190, 230]) // 2.5 in/hr of snow (rain unknown)
+    expect(pixel(out, 4)).toEqual([95, 45, 190, 233]) // 2.5 in/hr of snow (rain unknown)
+  })
+})
+
+describe('themes', () => {
+  const pixel = (out: Uint8ClampedArray, index: number) => Array.from(out.slice(index * 4, index * 4 + 4))
+
+  it('paints the risk layer in the dark palette on a dark map', () => {
+    const data = decodeHeatmap(meta)
+    const out = new Uint8ClampedArray(3 * 2 * 4)
+    renderFrame(data, 'risk', 0, out, 'dark')
+    expect(pixel(out, 4)).toEqual(riskStop(4, 'dark'))
+    expect(riskStop(4, 'dark')).not.toEqual(riskStop(4, 'light'))
   })
 })
 

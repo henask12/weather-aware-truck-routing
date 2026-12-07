@@ -73,7 +73,6 @@ class HereProvider:
     async def geocode(self, client: httpx.AsyncClient, query: str, limit: int = 5) -> list[Place]:
         params = {
             "q": query,
-            "in": "countryCode:USA,CAN",
             "limit": str(limit),
             "lang": "en-US",
             "apiKey": self.api_key,

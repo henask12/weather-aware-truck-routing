@@ -1,4 +1,6 @@
 import type { Heatmap } from '@/api/types'
+import { hexToRgb, RISK_COLOR, RISK_COLOR_DARK } from '@/lib/risk'
+import type { Theme } from '@/lib/theme'
 
 // The heatmap is drawn as a tiny image, one pixel per corridor cell. The map stretches it with
 // linear filtering on the GPU, which turns the cells into a smooth field for free. Moving the
@@ -52,52 +54,75 @@ export function framePosition(meta: Heatmap, unix: number): number {
 type RGBA = [number, number, number, number]
 type Stop = [number, RGBA]
 
-// Alpha grows with severity so calm areas stay see-through and hazards stand out.
-const RISK_STOPS: Stop[] = [
-  [0, [46, 158, 91, 45]],
-  [1, [227, 181, 5, 150]],
-  [2, [240, 124, 26, 185]],
-  [3, [214, 40, 57, 215]],
-  [4, [91, 26, 110, 235]],
-]
-const WIND_STOPS: Stop[] = [
-  [0, [120, 170, 255, 0]],
-  [15, [120, 170, 255, 60]],
-  [25, [227, 181, 5, 150]],
-  [35, [240, 124, 26, 190]],
-  [45, [214, 40, 57, 215]],
-  [55, [91, 26, 110, 235]],
-]
+// Alpha grows with severity, from a clearly visible tint for calm cells (so the corridor
+// always shows) to nearly opaque for No Travel. Risk stops use the theme's risk palette.
+function rgba(hex: string, alpha: number): RGBA {
+  return [...hexToRgb(hex), alpha] as RGBA
+}
+
+function riskStops(theme: Theme): Stop[] {
+  const c = theme === 'dark' ? RISK_COLOR_DARK : RISK_COLOR
+  return [
+    [0, rgba(c.low, 100)],
+    [1, rgba(c.moderate, 170)],
+    [2, rgba(c.high, 200)],
+    [3, rgba(c.severe, 220)],
+    [4, rgba(c.no_travel, 240)],
+  ]
+}
+
+// Wind: calm is a pale blue wash; from 25 mph the colours match the risk levels.
+function windStops(theme: Theme): Stop[] {
+  const c = theme === 'dark' ? RISK_COLOR_DARK : RISK_COLOR
+  return [
+    [0, [120, 170, 255, 55]],
+    [15, [120, 170, 255, 110]],
+    [25, rgba(c.moderate, 170)],
+    [35, rgba(c.high, 200)],
+    [45, rgba(c.severe, 220)],
+    [55, rgba(c.no_travel, 240)],
+  ]
+}
+
 const RAIN_STOPS: Stop[] = [
-  [0, [90, 150, 255, 0]],
-  [0.02, [90, 150, 255, 70]],
-  [0.1, [60, 110, 230, 150]],
-  [0.25, [30, 70, 200, 190]],
-  [0.5, [110, 40, 180, 215]],
+  [0, [150, 190, 255, 45]],
+  [0.02, [90, 150, 255, 100]],
+  [0.1, [60, 110, 230, 160]],
+  [0.25, [30, 70, 200, 195]],
+  [0.5, [110, 40, 180, 220]],
   [1, [80, 10, 120, 240]],
 ]
 const SNOW_STOPS: Stop[] = [
-  [0, [210, 210, 255, 0]],
-  [0.1, [200, 200, 255, 90]],
-  [0.5, [170, 150, 255, 160]],
-  [1, [140, 100, 240, 195]],
-  [2, [110, 60, 210, 220]],
+  [0, [210, 210, 255, 45]],
+  [0.1, [200, 200, 255, 110]],
+  [0.5, [170, 150, 255, 170]],
+  [1, [140, 100, 240, 200]],
+  [2, [110, 60, 210, 225]],
   [3, [80, 30, 170, 240]],
 ]
 
-/** A colour scale for the legend: six stops drawn evenly spaced, thresholds labelled. */
+const STOPS: Record<Theme, { risk: Stop[]; wind: Stop[] }> = {
+  light: { risk: riskStops('light'), wind: windStops('light') },
+  dark: { risk: riskStops('dark'), wind: windStops('dark') },
+}
+
 export interface LegendScale {
   label: string
   unit: string
   stops: Stop[]
 }
 
-export const LEGEND_SCALES: Record<Exclude<HeatLayer, 'risk'>, LegendScale[]> = {
-  wind: [{ label: 'Sustained wind', unit: 'mph', stops: WIND_STOPS }],
-  precip: [
+export function legendScales(layer: Exclude<HeatLayer, 'risk'>, theme: Theme): LegendScale[] {
+  if (layer === 'wind') return [{ label: 'Sustained wind', unit: 'mph', stops: STOPS[theme].wind }]
+  return [
     { label: 'Rain', unit: 'in/hr', stops: RAIN_STOPS },
     { label: 'Snow', unit: 'in/hr', stops: SNOW_STOPS },
-  ],
+  ]
+}
+
+/** The colour a calm-to-severe value gets on the risk layer, for tests and the legend. */
+export function riskStop(level: number, theme: Theme = 'light'): RGBA {
+  return STOPS[theme].risk[level][1]
 }
 
 /** CSS gradient for a scale, one evenly spaced colour stop per data stop. */
@@ -132,7 +157,14 @@ function blend(a: number, b: number, t: number, unknown: number): number {
  * Write the RGBA pixels for `layer` at fractional frame `position` into `out`
  * (length width * height * 4). Pixels outside the corridor stay transparent.
  */
-export function renderFrame(data: DecodedHeatmap, layer: HeatLayer, position: number, out: Uint8ClampedArray): void {
+export function renderFrame(
+  data: DecodedHeatmap,
+  layer: HeatLayer,
+  position: number,
+  out: Uint8ClampedArray,
+  theme: Theme = 'light',
+): void {
+  const stops = STOPS[theme]
   const { meta } = data
   out.fill(0)
   const f0 = Math.floor(position)
@@ -145,10 +177,10 @@ export function renderFrame(data: DecodedHeatmap, layer: HeatLayer, position: nu
     let color: RGBA | null = null
     if (layer === 'risk') {
       const v = blend(data.risk[a], data.risk[b], t, UNKNOWN_U8)
-      if (!Number.isNaN(v)) color = ramp(RISK_STOPS, v)
+      if (!Number.isNaN(v)) color = ramp(stops.risk, v)
     } else if (layer === 'wind') {
       const v = blend(data.wind[a], data.wind[b], t, UNKNOWN_U8)
-      if (!Number.isNaN(v)) color = ramp(WIND_STOPS, v)
+      if (!Number.isNaN(v)) color = ramp(stops.wind, v)
     } else {
       const rain = blend(data.rain[a], data.rain[b], t, UNKNOWN_U16)
       const snow = blend(data.snow[a], data.snow[b], t, UNKNOWN_U16)

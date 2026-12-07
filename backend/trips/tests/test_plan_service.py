@@ -75,6 +75,7 @@ def test_weather_is_read_at_each_checkpoint_eta():
     stormy = [cp for cp in checkpoints if DEP + HOUR <= cp["eta"] <= DEP + 3 * HOUR]
     assert stormy and all(cp["level"] == "severe" for cp in stormy if cp["lon"] <= -100.5)
     assert "Rain 0.7 in/hr" in stormy[0]["reason"]
+    assert stormy[0]["rain_level"] == "severe" and stormy[0]["wind_level"] == "low"
 
 
 def test_light_load_prefers_the_windy_northern_route():
@@ -91,7 +92,8 @@ def test_heavy_load_turns_the_wind_severe_and_flips_the_recommendation():
     result, _ = plan(load_lb=45_000)
     routes = by_id(result)
     assert routes["B"]["miles_by_level"]["severe"] > 0
-    assert any(cp["load_rule_applied"] for cp in routes["B"]["checkpoints"])
+    raised = [cp for cp in routes["B"]["checkpoints"] if cp["load_rule_applied"]]
+    assert raised and all(cp["wind_level"] == "severe" for cp in raised)
     assert result["recommended_route_id"] == "C"
     assert routes["C"]["recommended"] and routes["C"]["reason"].startswith("Fewer ")
 
