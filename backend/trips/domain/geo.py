@@ -7,8 +7,52 @@ import math
 from collections.abc import Sequence
 
 EARTH_RADIUS_M = 6_371_008.8
+WEB_MERCATOR_RADIUS_M = 6_378_137.0
 
 LatLon = tuple[float, float]
+
+
+def bearing_deg(a: LatLon, b: LatLon) -> float:
+    """Initial compass bearing from a to b, 0-360 degrees."""
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    dlon = lon2 - lon1
+    x = math.sin(dlon) * math.cos(lat2)
+    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon)
+    return (math.degrees(math.atan2(x, y)) + 360) % 360
+
+
+def destination_point(origin: LatLon, bearing: float, distance_m: float) -> LatLon:
+    """The point `distance_m` away from `origin` along a compass bearing."""
+    lat1, lon1 = map(math.radians, origin)
+    theta = math.radians(bearing)
+    delta = distance_m / EARTH_RADIUS_M
+    lat2 = math.asin(
+        math.sin(lat1) * math.cos(delta) + math.cos(lat1) * math.sin(delta) * math.cos(theta)
+    )
+    lon2 = lon1 + math.atan2(
+        math.sin(theta) * math.sin(delta) * math.cos(lat1),
+        math.cos(delta) - math.sin(lat1) * math.sin(lat2),
+    )
+    return math.degrees(lat2), (math.degrees(lon2) + 540) % 360 - 180
+
+
+def to_mercator(lat: float, lon: float) -> tuple[float, float]:
+    """Web Mercator metres (EPSG:3857), the projection the map draws in."""
+    x = WEB_MERCATOR_RADIUS_M * math.radians(lon)
+    y = WEB_MERCATOR_RADIUS_M * math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
+    return x, y
+
+
+def from_mercator(x: float, y: float) -> LatLon:
+    lon = math.degrees(x / WEB_MERCATOR_RADIUS_M)
+    lat = math.degrees(2 * math.atan(math.exp(y / WEB_MERCATOR_RADIUS_M)) - math.pi / 2)
+    return lat, lon
+
+
+def mercator_scale(lat: float) -> float:
+    """How many Mercator metres one ground metre covers at this latitude."""
+    return 1 / math.cos(math.radians(lat))
 
 
 def haversine_m(a: LatLon, b: LatLon) -> float:
