@@ -3,7 +3,8 @@ import Box from '@mui/material/Box'
 import ButtonBase from '@mui/material/ButtonBase'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
-import Collapse from '@mui/material/Collapse'
+import Tab from '@mui/material/Tab'
+import Tabs from '@mui/material/Tabs'
 import List from '@mui/material/List'
 import ListItemButton from '@mui/material/ListItemButton'
 import Paper from '@mui/material/Paper'
@@ -11,23 +12,26 @@ import Skeleton from '@mui/material/Skeleton'
 import Stack from '@mui/material/Stack'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
-import { Check, ChevronDown, ChevronUp, Link2, MapPin, Star } from 'lucide-react'
+import { Check, Link2, MapPin, Star } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { memo, useEffect, useRef, useState } from 'react'
-import { getDepartures } from '@/api/client'
+import { lazy, memo, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { getDepartures, getHealth } from '@/api/client'
 import type { Checkpoint, DepartureOption, Plan, PlanRoute, RiskKey, StageTiming } from '@/api/types'
-import { BriefingCard } from '@/components/BriefingCard'
 import { LevelTag } from '@/components/LevelTag'
 import { RoadShields } from '@/components/RoadShield'
 import { inkOn } from '@/lib/chart'
 import { betterDeparture, riskSummary } from '@/lib/departures'
 import { formatDuration, formatMiles } from '@/lib/format'
 import { avoidedHazard, hazards, unforecast } from '@/lib/hazards'
+import { driveBreakdown, stopsSummary } from '@/lib/stops'
 import { RISK_LEVELS, riskColor, riskLabel, riskVar } from '@/lib/risk'
 import { useResolvedTheme } from '@/lib/theme'
 import { formatDateTime, formatEta, localInputValue } from '@/lib/time'
 import { useUi } from '@/state/store'
 import { tint } from '@/theme'
+
+// The AI card loads on demand, in its own chunk.
+const BriefingCard = lazy(() => import('@/components/BriefingCard').then((m) => ({ default: m.BriefingCard })))
 
 interface ResultsPanelProps {
   plan: Plan
@@ -53,7 +57,7 @@ export function ResultsPanel({ plan, timings, onReplan }: ResultsPanelProps) {
           {plan.routes.length === 1 ? 'Route' : `${plan.routes.length} routes, best first`}
         </Typography>
         <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
-          <List disablePadding>
+          <List component="div" disablePadding>
             {routes.map((route, i) => (
               <RouteRow
                 key={route.id}
@@ -67,9 +71,7 @@ export function ResultsPanel({ plan, timings, onReplan }: ResultsPanelProps) {
         </Paper>
       </Box>
 
-      <HazardList route={selected} plan={plan} />
-      <CheckpointList route={selected} plan={plan} />
-      <BriefingCard planId={plan.id} />
+      <DetailTabs plan={plan} route={selected} />
       <PlanFooter plan={plan} timings={timings} />
     </Stack>
   )
@@ -109,6 +111,11 @@ function Recommendation({ plan, route }: { plan: Plan; route: PlanRoute }) {
         <Typography variant="body2" sx={{ mt: 0.5 }}>
           {formatMiles(route.distance_mi)} in {formatDuration(route.duration_s)}, arriving {formatEta(route.arrival, tz)}
         </Typography>
+        {driveBreakdown(route) && (
+          <Typography variant="caption" component="p" sx={{ color: 'text.secondary' }}>
+            {driveBreakdown(route)} (driver hours rules), so the truck meets each stretch's weather later
+          </Typography>
+        )}
         {plan.routes.length > 1 && (
           <Typography variant="body2" sx={{ mt: 1, color: 'text.secondary' }}>
             {route.reason}
@@ -355,6 +362,7 @@ function RouteRow({ route, timeZone, selected, divider }: RouteRowProps) {
         <Box sx={{ ml: 'auto', textAlign: 'right', typography: 'body2', lineHeight: 1.3 }}>
           <Box sx={{ fontWeight: 600 }}>{formatDuration(route.duration_s)}</Box>
           <Box sx={{ color: 'text.secondary' }}>{formatMiles(route.distance_mi)}</Box>
+          {stopsSummary(route) && <Box sx={{ color: 'text.secondary', typography: 'caption' }}>{stopsSummary(route)}</Box>}
         </Box>
       </Stack>
       <RiskStrip route={route} />
@@ -419,10 +427,12 @@ function HazardList({ route, plan }: { route: PlanRoute; plan: Plan }) {
   const gaps = unforecast(route)
   const tz = plan.request.timezone
   return (
-    <Box component="section" aria-labelledby="hazards-heading">
-      <Typography id="hazards-heading" variant="h3" component="h2" sx={{ color: 'text.secondary', mb: 1 }}>
-        {found.length === 0 ? `Hazards on route ${route.id}` : `Hazards on route ${route.id}, in driving order`}
-      </Typography>
+    <Box>
+      {found.length > 0 && (
+        <Typography variant="caption" component="p" sx={{ color: 'text.secondary', mb: 1 }}>
+          Route {route.id}, in driving order. Select one to see it on the map.
+        </Typography>
+      )}
       {found.length === 0 ? (
         <Paper variant="outlined" sx={{ px: 2, py: 1.5, display: 'flex', alignItems: 'center', gap: 1.25 }}>
           <Box aria-hidden sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: riskVar('low'), flexShrink: 0 }} />
@@ -433,7 +443,7 @@ function HazardList({ route, plan }: { route: PlanRoute; plan: Plan }) {
         </Paper>
       ) : (
         <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
-          <List disablePadding>
+          <List component="div" disablePadding>
             {found.map((hazard, i) => {
               const single = hazard.from.index === hazard.to.index
               return (
@@ -477,35 +487,81 @@ function HazardList({ route, plan }: { route: PlanRoute; plan: Plan }) {
   )
 }
 
-/** Every checkpoint, folded away by default: the map and the hazards cover most needs. */
+/** Every checkpoint of the selected route, in its own scroll box. */
 function CheckpointList({ route, plan }: { route: PlanRoute; plan: Plan }) {
-  const [open, setOpen] = useState(false)
   const focused = useUi((s) => s.focusedCheckpoint)
   const focusedIndex = focused?.routeId === route.id ? focused.index : null
   return (
-    <Box component="section" aria-label={`All checkpoints on route ${route.id}`}>
-      <Button
-        size="small"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        aria-controls="all-checkpoints"
-        startIcon={open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        sx={{ ml: -0.75 }}
+    <Box>
+      <Typography variant="caption" component="p" sx={{ color: 'text.secondary', mb: 1 }}>
+        Route {route.id}, every {plan.request.interval_mi} miles, with the weather at the truck's arrival time.
+      </Typography>
+      {/* Its own scroll box, so a long list doesn't push the rest of the sidebar away. */}
+      <Paper
+        variant="outlined"
+        tabIndex={0}
+        aria-label={`All ${route.checkpoints.length} checkpoints on route ${route.id}`}
+        sx={{ maxHeight: 360, overflowY: 'auto', overscrollBehavior: 'contain' }}
       >
-        {open ? 'Hide' : 'Show'} all {route.checkpoints.length} checkpoints, every {plan.request.interval_mi} miles
-      </Button>
-      <Collapse in={open} unmountOnExit>
-        {/* Its own scroll box, so a long list doesn't push the rest of the sidebar away. */}
-        <Paper
-          id="all-checkpoints"
-          variant="outlined"
-          tabIndex={0}
-          aria-label={`All ${route.checkpoints.length} checkpoints on route ${route.id}`}
-          sx={{ mt: 1, maxHeight: 360, overflowY: 'auto', overscrollBehavior: 'contain' }}
-        >
-          <CheckpointRows route={route} timeZone={plan.request.timezone} focusedIndex={focusedIndex} />
-        </Paper>
-      </Collapse>
+        <CheckpointRows route={route} timeZone={plan.request.timezone} focusedIndex={focusedIndex} />
+      </Paper>
+    </Box>
+  )
+}
+
+type DetailTab = 'hazards' | 'checkpoints' | 'ask'
+
+/** The selected route's details, one at a time, so the sidebar stays short: its hazards, every
+ * checkpoint, and the AI briefing with questions (when an AI key is set). */
+function DetailTabs({ plan, route }: { plan: Plan; route: PlanRoute }) {
+  const [tab, setTab] = useState<DetailTab>('hazards')
+  // Mounted on first open and kept, so the checkpoint list costs nothing until wanted and a
+  // conversation survives switching tabs.
+  const [opened, setOpened] = useState<Set<DetailTab>>(() => new Set(['hazards']))
+  const health = useQuery({ queryKey: ['health'], queryFn: getHealth, staleTime: Infinity, retry: false })
+  const aiOn = Boolean(health.data?.features.briefing)
+  const count = hazards(route).length
+  const show = (next: DetailTab) => {
+    setTab(next)
+    setOpened((done) => new Set(done).add(next))
+  }
+  const panel = (name: DetailTab, content: ReactNode) =>
+    opened.has(name) && (
+      <Box role="tabpanel" id={`panel-${name}`} aria-labelledby={`tab-${name}`} hidden={tab !== name} sx={{ pt: 1.5 }}>
+        {content}
+      </Box>
+    )
+  return (
+    <Box component="section" aria-label={`Details for route ${route.id}`}>
+      <Tabs
+        value={tab}
+        onChange={(_, next: DetailTab) => show(next)}
+        variant="fullWidth"
+        sx={{
+          minHeight: 40,
+          borderBottom: 1,
+          borderColor: 'divider',
+          '& .MuiTab-root': { minHeight: 40, py: 1, px: 1, fontSize: 13, fontWeight: 600, textTransform: 'none', whiteSpace: 'nowrap' },
+        }}
+      >
+        <Tab value="hazards" id="tab-hazards" aria-controls="panel-hazards" label={`Hazards (${count})`} />
+        <Tab
+          value="checkpoints"
+          id="tab-checkpoints"
+          aria-controls="panel-checkpoints"
+          label={`Checkpoints (${route.checkpoints.length})`}
+        />
+        {aiOn && <Tab value="ask" id="tab-ask" aria-controls="panel-ask" label="Ask AI" />}
+      </Tabs>
+      {panel('hazards', <HazardList route={route} plan={plan} />)}
+      {panel('checkpoints', <CheckpointList route={route} plan={plan} />)}
+      {aiOn &&
+        panel(
+          'ask',
+          <Suspense fallback={<Skeleton variant="rounded" height={120} />}>
+            <BriefingCard planId={plan.id} />
+          </Suspense>,
+        )}
     </Box>
   )
 }
@@ -522,7 +578,7 @@ const CheckpointRows = memo(function CheckpointRows({
   focusedIndex: number | null
 }) {
   const focusCheckpoint = useUi((s) => s.focusCheckpoint)
-  const list = useRef<HTMLUListElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   // A checkpoint picked on the map scrolls into view inside the box (not the whole sidebar).
   useEffect(() => {
     const box = list.current?.parentElement
@@ -534,7 +590,7 @@ const CheckpointRows = memo(function CheckpointRows({
     }
   }, [focusedIndex])
   return (
-    <List ref={list} dense disablePadding>
+    <List component="div" ref={list} dense disablePadding>
       {route.checkpoints.map((cp, i) => (
         <ListItemButton
           key={cp.index}

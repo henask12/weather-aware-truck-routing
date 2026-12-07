@@ -108,7 +108,7 @@ export function RecentTripsList({ onOpen }: { onOpen: (id: string) => void }) {
         Recent trips
       </Typography>
       <Paper variant="outlined">
-        <List disablePadding>
+        <List component="div" disablePadding>
           {trips.slice(0, 5).map((trip, i) => (
             <ListItemButton key={trip.id} divider={i < Math.min(trips.length, 5) - 1} onClick={() => onOpen(trip.id)} sx={{ py: 1 }}>
               <TripLines trip={trip} />

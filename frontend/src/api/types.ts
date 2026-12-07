@@ -36,12 +36,24 @@ export interface RoutePath {
   cum_mi: number[]
 }
 
+/** A stop the driver's hours of service require: a 30-minute break or a 10-hour rest. */
+export interface DriverStop {
+  kind: 'break' | 'rest'
+  mile: number
+  lat: number
+  lon: number
+  arrive: number // unix seconds
+  leave: number
+}
+
 export interface PlanRoute {
   id: string
   road_names: string[]
   distance_mi: number
-  duration_s: number
+  duration_s: number // clock time: driving plus the driver's required stops
+  drive_s?: number // driving alone (absent on plans saved before stops were modelled)
   arrival: number
+  stops?: DriverStop[]
   miles_by_level: Record<RiskKey | 'unknown', number>
   avg_risk: number | null
   worst_level: RiskKey | null

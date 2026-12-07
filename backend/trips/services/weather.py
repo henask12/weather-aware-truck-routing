@@ -18,7 +18,7 @@ from trips.domain.weather_time import HOUR, HourlySeries, floor_hour
 from trips.providers.openmeteo import OpenMeteoProvider
 
 SNAP_DEG = 0.05
-CACHE_TTL_S = 30 * 60
+CACHE_TTL_S = 60 * 60  # forecasts update about hourly; a longer cache also spares the rate limit
 MAX_WINDOW_HOURS = 16 * 24  # Open-Meteo's forecast horizon
 
 

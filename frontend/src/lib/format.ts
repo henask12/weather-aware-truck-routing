@@ -1,11 +1,11 @@
-/** "13h 40m", "45m", "2d 3h". Seconds are rounded to the nearest minute. */
+/** "13h 40m", "45m", "24h 30m"; past three days "3d 4h". Seconds round to the nearest minute.
+ * Hours up to 72 keep the minutes a driver's 30-minute break adds. */
 export function formatDuration(seconds: number): string {
   const totalMinutes = Math.round(seconds / 60)
-  const days = Math.floor(totalMinutes / 1440)
-  const hours = Math.floor((totalMinutes % 1440) / 60)
+  const totalHours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
-  if (days > 0) return `${days}d ${hours}h`
-  if (hours > 0) return `${hours}h ${minutes}m`
+  if (totalHours >= 72) return `${Math.floor(totalHours / 24)}d ${totalHours % 24}h`
+  if (totalHours > 0) return `${totalHours}h ${minutes}m`
   return `${minutes}m`
 }
 

@@ -82,6 +82,16 @@ def plan_facts(result: dict[str, Any]) -> dict[str, Any]:
                 "miles_by_level": {k: round(v) for k, v in route["miles_by_level"].items() if v},
                 "why_ranked_here": route["reason"],
                 "risky_stretches": _stretches(route, tz),
+                # Driver hours of service: where the truck must stop (already in the times).
+                "required_stops": [
+                    {
+                        "kind": "10-hour rest" if stop["kind"] == "rest" else "30-minute break",
+                        "mile": round(stop["mile"]),
+                        "from": _local(stop["arrive"], tz),
+                        "to": _local(stop["leave"], tz),
+                    }
+                    for stop in route.get("stops", [])
+                ],
             }
             for route in sorted(result["routes"], key=lambda r: r["rank"])
         ],

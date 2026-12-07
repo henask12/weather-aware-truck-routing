@@ -79,16 +79,20 @@ export function TimeSlider({ plan }: { plan: Plan }) {
           <Button
             size="small"
             variant="outlined"
-            startIcon={<CloudLightning size={15} />}
             onClick={() => {
               setPlaying(false)
               setHours(Math.round(worst.hours * 4) / 4)
               focusCheckpoint({ routeId: worst.routeId, index: worst.checkpoint.index })
             }}
-            title={`Route ${worst.routeId}, mile ${Math.round(worst.checkpoint.mile)}: ${riskLabel(worst.checkpoint.level)}`}
-            sx={{ ml: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}
+            aria-label="Worst weather"
+            title={`Worst weather: route ${worst.routeId}, mile ${Math.round(worst.checkpoint.mile)}, ${riskLabel(worst.checkpoint.level)}`}
+            sx={{ ml: 'auto', flexShrink: 0, whiteSpace: 'nowrap', minWidth: 0, gap: 0.75, px: { xs: 1, sm: 1.25 } }}
           >
-            Worst weather
+            <CloudLightning size={15} aria-hidden />
+            {/* Icon only on phones, so the time readout beside it isn't cut off. */}
+            <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+              Worst weather
+            </Box>
           </Button>
         )}
       </Stack>

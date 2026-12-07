@@ -327,10 +327,12 @@ def test_briefing_says_try_again_when_every_model_is_busy(client, routing, weath
 
 
 def stream_lines(response):
-    return [json.loads(line) for line in b"".join(response.streaming_content).splitlines()]
+    lines = b"".join(response.streaming_content).splitlines()
+    return [json.loads(line) for line in lines if line.strip()]  # skips the padding line
 
 
 def test_plan_streams_its_stages_then_the_saved_plan(client, routing, weather):
+    """The first chunk is blank padding, so proxies pass the progress lines on at once."""
     response = client.post(
         "/api/plans",
         body(),

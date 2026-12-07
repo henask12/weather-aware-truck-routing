@@ -45,6 +45,7 @@ GEOCODE_TTL_S = 24 * 3600
 TIMEZONE_TTL_S = 30 * 24 * 3600
 IMMUTABLE = "public, max-age=86400, immutable"
 log = logging.getLogger(__name__)
+STREAM_PADDING = 2048
 STATS_CACHE_KEY = "stats:v1"
 STATS_TTL_S = 60
 
@@ -155,6 +156,10 @@ def _stream_plan(plan_request: PlanRequest) -> Iterator[bytes]:
             events.put(("error", exc))
 
     threading.Thread(target=plan, name="plan-stream", daemon=True).start()
+    # Proxies (Vercel's rewrite to this API among them) hold a response's first few KB before
+    # passing anything on; a blank line of padding gets the progress lines through as they
+    # happen. Readers skip blank lines.
+    yield b" " * STREAM_PADDING + b"\n"
     while True:
         kind, payload = events.get()
         if kind == "progress":

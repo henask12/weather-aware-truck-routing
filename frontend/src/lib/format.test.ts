@@ -7,7 +7,9 @@ describe('formatDuration', () => {
     [29, '0m'],
     [45 * 60, '45m'],
     [13 * 3600 + 40 * 60, '13h 40m'],
-    [2 * 86400 + 3 * 3600, '2d 3h'],
+    [24.5 * 3600, '24h 30m'],
+    [2 * 86400 + 3 * 3600, '51h 0m'],
+    [3 * 86400 + 4 * 3600, '3d 4h'],
   ])('%d s -> %s', (seconds, expected) => {
     expect(formatDuration(seconds)).toBe(expected)
   })

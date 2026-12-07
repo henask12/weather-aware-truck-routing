@@ -256,3 +256,28 @@ def test_briefing_facts_merge_risky_checkpoints_into_stretches():
     start, end = (int(x) for x in first["miles"].split("-"))
     assert start <= end and first["worst_level"] == "severe"
     assert " to " in first["times"] and "Rain 0.7 in/hr" in first["worst_conditions"]
+
+
+def test_long_drives_include_the_drivers_break_and_rest():
+    long_route = path_route([ORIGIN, DESTINATION], 12 * HOUR, names=("I-76",))
+    result, _ = plan(routing=FakeRouting(alternatives=[long_route]))
+    route = by_id(result)["A"]
+    assert route["drive_s"] == 12 * HOUR
+    assert route["duration_s"] == 12 * HOUR + 0.5 * HOUR + 10 * HOUR  # break at 8 h, rest at 11 h
+    assert route["arrival"] == DEP + route["duration_s"]
+    assert [(s["kind"], s["arrive"] - DEP, s["leave"] - s["arrive"]) for s in route["stops"]] == [
+        ("break", 8 * HOUR, 0.5 * HOUR),
+        ("rest", 11.5 * HOUR, 10 * HOUR),
+    ]
+    # Checkpoints after the rest meet the weather 10.5 hours later than drive time alone says.
+    last = route["checkpoints"][-1]
+    assert last["eta"] == route["arrival"]
+    assert route["path"]["cum_time_s"][-1] == route["duration_s"]
+    # The map path keeps the stop: the truck stands still through the 10-hour rest.
+    path = route["path"]
+    paused = [
+        (path["cum_mi"][i], path["cum_time_s"][i + 1] - path["cum_time_s"][i])
+        for i in range(len(path["cum_mi"]) - 1)
+        if path["cum_mi"][i] == path["cum_mi"][i + 1]
+    ]
+    assert [round(seconds) for _, seconds in paused] == [0.5 * HOUR, 10 * HOUR]

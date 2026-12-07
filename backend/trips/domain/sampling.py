@@ -63,7 +63,16 @@ class RouteTimeline:
 
     def simplified(self, tolerance_m: float) -> RouteTimeline:
         """Fewer vertices for the map, each keeping its original distance and time."""
-        keep = simplify_indices(self.points, tolerance_m)
+        keep = set(simplify_indices(self.points, tolerance_m))
+        # Never drop a stop (two vertices at one distance, time passing between them): the
+        # map's trucks would glide through a driver's break instead of waiting.
+        for i in range(1, len(self.cum_dist_m)):
+            if (
+                self.cum_dist_m[i] == self.cum_dist_m[i - 1]
+                and self.cum_time_s[i] > self.cum_time_s[i - 1]
+            ):
+                keep.update((i - 1, i))
+        keep = sorted(keep)
         return RouteTimeline(
             points=tuple(self.points[i] for i in keep),
             cum_dist_m=tuple(self.cum_dist_m[i] for i in keep),

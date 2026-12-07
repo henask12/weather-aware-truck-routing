@@ -29,6 +29,7 @@ longer the recommended route takes. This is the most useful sentence; never skip
 and their level, most serious first. If it has none, say the forecast shows no weather \
 concerns on it. Add what the driver should expect or do (slow down, expect gusts on open \
 stretches) only when it follows from those conditions.
+- If the recommended route has required_stops, name them in one sentence (kind, mile, times).
 - If no route is free of No Travel, say so plainly and suggest checking a later departure.
 At most 90 words, plain sentences, no headings, no markdown."""
 

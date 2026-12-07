@@ -15,6 +15,7 @@ from trips.domain.alternatives import MAX_DURATION_RATIO
 from trips.domain.corridor import corridor_grid
 from trips.domain.departures import OPTION_HOURS, RouteSchedule, departure_options
 from trips.domain.heatmap import FRAME_COUNT, build_frames
+from trips.domain.hours import plan_stops
 from trips.domain.ranking import RankedRoute, covered_miles, rank_routes, summarize_route
 from trips.domain.risk import RiskLevel, RiskRules, assess
 from trips.domain.sampling import RouteTimeline, place_checkpoints
@@ -132,11 +133,17 @@ async def create_plan(
             found += f" ({', '.join(roads)})"
         progress({"stage": "routes", "message": found})
 
+        # Clock time, not just drive time: the breaks and rests the driver's hours require
+        # move every later checkpoint (and the weather the truck meets there) back.
+        clocks = {
+            route_id: plan_stops(candidate.timeline)
+            for route_id, candidate in zip(ROUTE_IDS, candidates, strict=False)
+        }
         planned = [
             (
                 route_id,
                 candidate,
-                place_checkpoints(candidate.timeline, request.interval_mi, departure),
+                place_checkpoints(clocks[route_id][0], request.interval_mi, departure),
             )
             for route_id, candidate in zip(ROUTE_IDS, candidates, strict=False)
         ]
@@ -159,7 +166,7 @@ async def create_plan(
     risks = []
     unknown_checkpoints = 0
     for route_id, candidate, checkpoints in planned:
-        timeline = candidate.timeline
+        timeline, stops = clocks[route_id]
         total_mi = meters_to_miles(timeline.distance_m)
         miles = [cp.mile for cp in checkpoints]
         levels: list[RiskLevel | None] = []
@@ -206,8 +213,20 @@ async def create_plan(
             "id": route_id,
             "road_names": list(candidate.road_names),
             "distance_mi": round(total_mi, 2),
-            "duration_s": round(timeline.duration_s),
+            "duration_s": round(timeline.duration_s),  # clock time, stops included
+            "drive_s": round(candidate.timeline.duration_s),
             "arrival": round(departure + timeline.duration_s),
+            "stops": [
+                {
+                    "kind": stop["kind"],
+                    "mile": round(meters_to_miles(stop["distance_m"]), 1),
+                    "lat": round(stop["lat"], 5),
+                    "lon": round(stop["lon"], 5),
+                    "arrive": round(departure + stop["arrive_s"]),
+                    "leave": round(departure + stop["leave_s"]),
+                }
+                for stop in stops
+            ],
             "miles_by_level": {
                 **{level.key: round(m, 2) for level, m in risk.miles_by_level.items()},
                 "unknown": round(risk.unknown_miles, 2),

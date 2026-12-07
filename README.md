@@ -5,7 +5,11 @@ forecast weather at each checkpoint **when the truck gets there**, the load weig
 
 Built with Django 5.2 + Django REST Framework and React 19 + MUI v9 + MapLibre.
 
-> Live app and walkthrough links will be added here.
+**Live app:** https://frontend-red-zeta-92.vercel.app
+(API: https://weather-aware-truck-routing-sqgj.onrender.com/api/health)
+
+A good first look, a storm that changes the pick: [Salt Lake City to Denver, 45,000 lb, leaving 2 AM Wed Dec 9](https://frontend-red-zeta-92.vercel.app/?plan=48c0f2f3-be36-4c56-8c27-a783389f8827).
+Press **Worst weather** on the time slider.
 
 ## Quick start
 
@@ -41,7 +45,10 @@ API docs (OpenAPI): http://localhost:8000/api/docs/
 2. Request truck routes with the departure time and gross weight (HERE or TomTom).
 3. Keep 3 distinct routes: the fastest, detour corridors on each side and the provider's own
    alternatives, requested in parallel (see "Three distinct routes").
-4. Spread each provider span's drive time over its vertices, so ETAs follow real road speeds.
+4. Spread each provider span's drive time over its vertices, so ETAs follow real road speeds,
+   then add the driver's required stops (FMCSA hours of service, 49 CFR 395.3): a 30-minute
+   break before driving past 8 hours, and a 10-hour rest after 11 hours of driving. The truck
+   stands still during a stop, so every later ETA, and the weather read at it, moves with it.
 5. Place checkpoints at mile 0, every 10 / 25 / 50 miles (user's choice) and at the destination.
 6. Fetch the hourly forecast at each checkpoint (batched, cached) and read it **at that
    checkpoint's ETA**.
@@ -159,6 +166,12 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
 - **Time slider (0-48 h):** scrub or play. A truck marker on each route moves to where it would
   be at that hour, and the corridor heatmap shows risk for this load, sustained wind, or
   rain/snow at that hour, with a colour scale for each.
+- **Driver stops:** each route row says how long the drive is and which stops it needs
+  ("8h 07m driving + 30-min break"); the stops are marked on the map with their times, and
+  the truck marker waits at them while the slider plays.
+- **Hazards, Checkpoints, Ask AI:** the selected route's details sit in three tabs below the
+  routes, so the sidebar stays short. Hazards lists only the risky stretches; Checkpoints
+  scrolls inside its own box and follows the checkpoint picked on the map.
 - **Checkpoint details:** hover any checkpoint on any route for its ETA and the wind, rain and
   snow there, each with its own level and any load rule spelled out. Clicking one (on the map
   or in the list) also moves the slider to that ETA.
@@ -177,7 +190,8 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
   window (about 1 s for 24 hours of 100 points, 5-6 s for 48), so it never slows planning.
 - **Live progress:** planning streams its stages (routes found, with their roads; forecasts
   being checked at N checkpoints; scoring), so the wait shows what is happening. Django's gzip
-  would hold those lines back, so the stream is sent uncompressed.
+  would hold those lines back, so the stream is sent uncompressed. Vercel's proxy delivers the
+  lines together; on the deployed app a plan takes about 3 seconds, so nothing is lost.
 - **Driver briefing (optional):** with `GEMINI_API_KEY` set, a "Write briefing" button asks
   Gemini for a short summary for the driver. The server sends only facts taken from the plan
   (merged risky stretches with mile markers, local times and conditions; each route's ranking
@@ -187,7 +201,10 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
   its own quota): a rate-limited, failing or retired model hands over to the next, and one
   that hit its limit is skipped for a minute. A rejected key stops at once, and when every
   model is busy the card says to try again in a minute. The briefing is written once and
-  stored with the plan; the endpoint is throttled (10 a minute) and the key travels in a
+  stored with the plan. Below it the driver can ask follow-up questions ("Is it safer to leave
+  later?"); each answer is grounded in the same facts plus the departure options, the last six
+  turns travel with the question, and nothing is stored. The endpoints are throttled (10 and
+  20 a minute) and the key travels in a
   header, never the URL. Without a key the card
   is hidden and the endpoint answers 503 `provider_not_configured`.
 - **Insights (`?view=insights`):** how plans turn out on this server: how often the weather
@@ -215,7 +232,7 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
   truck markers and the heatmap re-render; the truck markers use plain inline styles because
   they change every frame. Date labels reuse `Intl.DateTimeFormat` instances (0.24 ms to build
   one, 0.007 ms to use one).
-- **Loading:** the app shell is 186 KB gzipped (React, MUI, TanStack Query). MapLibre, the legend
+- **Loading:** the app shell is 195 KB gzipped (React, MUI, TanStack Query). MapLibre, the legend
   and the time slider (329 KB gzipped) load in their own chunk while the form is already
   usable, and the Insights page is a separate 7 KB chunk. Outlined fields are composed from
   MUI's input parts instead of `TextField`, which bundles Select and the filled and standard
@@ -224,6 +241,46 @@ routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
 - **Server:** route comparisons use each route's prepared footprint and a GEOS distance test
   instead of building buffer polygons: 64 ms instead of 3.4 s for two 20,000-point routes. A
   whole plan's own computation (not counting provider calls) takes about 0.3 s.
+
+- **Lighthouse** (production build served with gzip, Lighthouse 12, simulated slow 4G and a
+  4x slower CPU):
+
+  | Page | Performance | Accessibility | Best practices | SEO |
+  |---|---|---|---|---|
+  | Home (trip form) | 73 | 100 | 96 | 100 |
+  | A plan (map, 3 routes) | 62 | 100 | 96 | 100 |
+
+  Performance is held back by MapLibre (329 KB gzipped) and WebGL, which the headless run
+  draws in software; the form is interactive before the map chunk arrives.
+
+## Decisions and known limits
+
+- **Forecasts, not observations.** Risk is read from Open-Meteo's hourly model at each
+  checkpoint's ETA. A storm cell narrower than the checkpoint spacing can fall between two
+  checkpoints; the heatmap (25-mile corridor) is there to show what lies between them.
+- **Gusts are shown, not scored.** The thresholds are for sustained wind; gusts are too noisy
+  in the model to rank routes on, so they appear in the details only.
+- **Drive times come from the routing provider** (traffic at the departure time). Departure
+  options re-score the same routes on the later forecast but keep those drive times, so they
+  do not model rush hour at the new time.
+- **Hours of service are the driving limits only.** The 30-minute break and 10-hour rest are
+  modelled; the 14-hour on-duty window, the 60/70-hour weekly limit, and time for loading and
+  fuel are not, because the app does not know the driver's log. The plan assumes a fresh
+  driver at departure.
+- **Third route.** If no third distinct route is within 1.5x the fastest time, one up to 2x
+  fills in and the plan says it is much slower, rather than showing only two.
+- **One recommendation, explained.** The ranking is deterministic and configurable
+  (`RISK_RULES`); Gemini only writes about a plan that is already decided and cannot change
+  it. Without a key, everything else works.
+- **Weather quota.** Open-Meteo's free tier counts calls per IP (600 a minute, 10,000 a day),
+  and a plan with its heatmap and departure options costs about 500. Forecasts are cached for
+  an hour. Render shares outbound IPs between services, so a busy day can hit the limit; the
+  plan then fails with a clear message. `infra/open-meteo-worker.js` is a ready Cloudflare
+  Worker that adds an edge cache and its own IP, used by setting `OPEN_METEO_URL`; it is
+  optional and not deployed here.
+- **Progress streaming.** The API streams planning stages as NDJSON. Locally they arrive one
+  by one; Vercel's rewrite proxy may deliver them together, which costs nothing but the
+  animation on a 3-second plan.
 
 ## Deployment
 
@@ -257,8 +314,14 @@ frontend/src/
 ## Tests
 
 ```powershell
-cd backend; pytest          # 217 tests: domain rules, route search, API, Gemini (no network)
-cd frontend; npm test       # 54 tests: API client, time zones, geometry, heatmap, rules, charts
+cd backend; pytest          # 225 tests: domain rules, hours of service, route search, API, Gemini (no network)
+cd frontend; npm test       # 58 tests: API client, time zones, geometry, heatmap, rules, charts
+cd frontend; npx playwright install chromium; npm run e2e
+                            # 5 browser tests of the main flow against a mocked API
 ```
+
+The browser tests build the app, serve it, and drive it in Chromium: plan the example trip and
+read the recommendation and the callout, jump to the worst weather, switch routes and tabs,
+keep dark mode across a reload, and open Insights with its table view.
 
 CI (GitHub Actions) runs lint, type checks, tests and the frontend build on every push.

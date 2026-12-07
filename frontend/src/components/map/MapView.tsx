@@ -1,6 +1,7 @@
 import 'maplibre-gl/dist/maplibre-gl.css'
 import Box from '@mui/material/Box'
 import ButtonBase from '@mui/material/ButtonBase'
+import { BedDouble, Coffee } from 'lucide-react'
 import CircularProgress from '@mui/material/CircularProgress'
 import Paper from '@mui/material/Paper'
 import Stack from '@mui/material/Stack'
@@ -44,6 +45,8 @@ const HALO: Record<Theme, string> = { light: '#ffffff', dark: '#0d1117' }
 const TRUCK_COLOR = '#1f4e9c'
 const ARRIVED_COLOR = '#5b6675'
 const MAP_FALLBACK = <Box sx={{ width: 1, height: 1, bgcolor: 'muted' }} aria-label="Loading map" />
+// Read by screen readers, not shown.
+const SR_ONLY = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' } as const
 const US_VIEW = { longitude: -97.5, latitude: 39, zoom: 3.4 }
 // 1x1 transparent PNG: the heatmap source's placeholder until the first frame is drawn.
 const BLANK_PNG =
@@ -311,6 +314,7 @@ function ThemedMap({ plan, heatmap, theme, framedPlanIdRef }: ThemedMapProps) {
       )}
 
       {plan && <Endpoints plan={plan} />}
+      {plan && <StopMarkers plan={plan} selectedId={selectedId} />}
       {plan && <RouteChips plan={plan} selectedId={selectedId} />}
       {plan && <TruckMarkers plan={plan} selectedId={selectedId} />}
 
@@ -514,6 +518,7 @@ function Endpoints({ plan }: { plan: Plan }) {
         <Box
           title={`Start: ${origin.label}`}
           aria-label={`Start: ${origin.label}`}
+          role="img"
           sx={{ width: 16, height: 16, borderRadius: '50%', border: 3, borderColor: 'ink', bgcolor: '#fff', boxShadow: 1 }}
         />
       </Marker>
@@ -521,9 +526,50 @@ function Endpoints({ plan }: { plan: Plan }) {
         <Box
           title={`Destination: ${destination.label}`}
           aria-label={`Destination: ${destination.label}`}
+          role="img"
           sx={{ width: 16, height: 16, borderRadius: '3px', border: 3, borderColor: '#fff', bgcolor: 'ink', boxShadow: 1 }}
         />
       </Marker>
+    </>
+  )
+}
+
+/** The driver's required stops (30-min breaks, 10-h rests), where the truck waits. */
+function StopMarkers({ plan, selectedId }: { plan: Plan; selectedId: string | null }) {
+  const tz = plan.request.timezone
+  return (
+    <>
+      {plan.routes.flatMap((route) =>
+        (route.stops ?? []).map((stop) => {
+          const selected = route.id === selectedId
+          const label = `Route ${route.id}: ${stop.kind === 'rest' ? '10-hour rest' : '30-minute break'} at mile ${Math.round(stop.mile)}, ${formatEta(stop.arrive, tz)} to ${formatEta(stop.leave, tz)}`
+          const Icon = stop.kind === 'rest' ? BedDouble : Coffee
+          return (
+            <Marker key={`${route.id}-${stop.arrive}`} longitude={stop.lon} latitude={stop.lat} anchor="center">
+              <Box
+                title={label}
+                aria-label={label}
+                role="img"
+                sx={{
+                  display: 'grid',
+                  placeItems: 'center',
+                  width: selected ? 24 : 18,
+                  height: selected ? 24 : 18,
+                  borderRadius: '6px',
+                  border: 2,
+                  borderColor: '#fff',
+                  bgcolor: 'ink',
+                  color: 'background.paper',
+                  boxShadow: 1,
+                  opacity: selected ? 1 : 0.7,
+                }}
+              >
+                <Icon size={selected ? 13 : 10} aria-hidden />
+              </Box>
+            </Marker>
+          )
+        }),
+      )}
     </>
   )
 }
@@ -541,7 +587,6 @@ function RouteChips({ plan, selectedId }: { plan: Plan; selectedId: string | nul
           <Marker key={route.id} longitude={lon} latitude={lat} anchor="bottom" offset={[0, -8]}>
             <ButtonBase
               onClick={() => selectRoute(route.id)}
-              aria-label={`Route ${route.id}: ${formatDuration(route.duration_s)}, worst risk ${riskLabel(route.worst_level)}`}
               aria-pressed={selected}
               sx={{
                 gap: 0.75,
@@ -560,6 +605,9 @@ function RouteChips({ plan, selectedId }: { plan: Plan; selectedId: string | nul
                   : '0 4px 12px rgb(12 16 22 / 0.2)',
               }}
             >
+              <Box component="span" sx={SR_ONLY}>
+                Route{' '}
+              </Box>
               <Box component="span" sx={{ fontWeight: 700 }}>
                 {route.id}
               </Box>
@@ -576,6 +624,9 @@ function RouteChips({ plan, selectedId }: { plan: Plan; selectedId: string | nul
                   Best
                 </Box>
               )}
+              <Box component="span" sx={SR_ONLY}>
+                , worst risk {riskLabel(route.worst_level)}
+              </Box>
             </ButtonBase>
           </Marker>
         )
