@@ -38,11 +38,13 @@ SOUTH = path_route([ORIGIN, (39.0, -102.5), DESTINATION], 5.2 * HOUR, names=("I-
 @dataclass
 class FakeRouting:
     """Answers like a provider: `alternatives` for a request with alternatives, the fastest of
-    them alone for a single-route request, and `detours[i]` for the i-th stop-point request.
+    them alone for a single-route request, and for a stop-point request either
+    `detour_for(via)` or, without it, `detours[i]` for the i-th such request.
     `alternatives_delay_s` simulates a slow alternatives computation."""
 
     alternatives: list[ProviderRoute]
     detours: list[list[ProviderRoute]] = field(default_factory=list)
+    detour_for: Callable[[Sequence[LatLon]], list[ProviderRoute]] | None = None
     places: list[Place] = field(default_factory=list)
     alternatives_delay_s: float = 0.0
     fail_with: Exception | None = None
@@ -54,6 +56,8 @@ class FakeRouting:
         if self.fail_with is not None:
             raise self.fail_with
         if kwargs.get("via") is not None:
+            if self.detour_for is not None:
+                return self.detour_for(kwargs["via"])
             index = sum(1 for call in self.calls if call.get("via") is not None) - 1
             return self.detours[index] if index < len(self.detours) else []
         if kwargs.get("alternatives", 0) > 0:

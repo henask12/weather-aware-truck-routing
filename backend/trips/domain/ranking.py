@@ -134,9 +134,7 @@ def rank_routes(routes: Sequence[RouteRisk]) -> Ranking:
     ranked = [RankedRoute(winner, 1, True, _winner_reason(winner, ordered[1:]))]
     for position, route in enumerate(ordered[1:], start=2):
         above = ordered[position - 2]
-        ranked.append(
-            RankedRoute(route, position, False, _runner_up_reason(route, above, position))
-        )
+        ranked.append(RankedRoute(route, position, False, _runner_up_reason(route, above)))
     return Ranking(routes=ranked, no_safe_route=winner.no_travel_miles > 0)
 
 
@@ -158,59 +156,53 @@ def _fmt_minutes(seconds: float) -> str:
     return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
 
-def _time_note(route: RouteRisk, other: RouteRisk) -> str:
+def _time_clause(route: RouteRisk, other: RouteRisk, *, contrast: bool) -> str:
+    """How `route`'s time compares with `other`'s, e.g. " and 3 h 36 min faster"."""
     delta = route.duration_s - other.duration_s
     if abs(delta) < 60:
-        return "same time"
-    return f"+{_fmt_minutes(delta)}" if delta > 0 else f"{_fmt_minutes(delta)} faster"
+        return ""
+    if delta < 0:
+        return f" and {_fmt_minutes(delta)} faster"
+    joiner = ", though" if contrast else " and"
+    return f"{joiner} {_fmt_minutes(delta)} slower"
 
 
 def _winner_reason(winner: RouteRisk, others: Sequence[RouteRisk]) -> str:
+    """One sentence per other route, naming the criterion that put the winner ahead of it."""
     if not others:
         return "Only route available."
-    clauses = []
+    sentences = []
     for other in others:
         criterion = _deciding(winner, other)
         name = f"Route {other.route_id}"
+        time = _time_clause(winner, other, contrast=True)
         if criterion is None:
-            clauses.append(f"ties {name} on every criterion")
+            sentences.append(f"Ties {name} on every criterion.")
         elif criterion.kind == "miles":
-            clauses.append(
-                f"{criterion.name} {_fmt_miles(criterion.value(winner))} vs "
-                f"{_fmt_miles(criterion.value(other))} on {name} ({_time_note(winner, other)})"
+            sentences.append(
+                f"Fewer {criterion.name} than {name} ({_fmt_miles(criterion.value(winner))} vs "
+                f"{_fmt_miles(criterion.value(other))}){time}."
             )
         elif criterion.kind == "avg":
-            clauses.append(
-                f"average risk {_avg(winner):.2f} vs {_avg(other):.2f} on {name} "
-                f"({_time_note(winner, other)})"
+            sentences.append(
+                f"Lower average risk than {name} ({_avg(winner):.2f} vs {_avg(other):.2f}){time}."
             )
         else:
-            clauses.append(
-                f"same risk as {name}, {_fmt_minutes(other.duration_s - winner.duration_s)} faster"
-            )
-    return "Recommended: " + "; ".join(clauses) + "."
+            sentences.append(f"Same risk as {name}{time}.")
+    return " ".join(sentences)
 
 
-def _ordinal(n: int) -> str:
-    return {1: "1st", 2: "2nd", 3: "3rd"}.get(n, f"{n}th")
-
-
-def _runner_up_reason(route: RouteRisk, above: RouteRisk, position: int) -> str:
+def _runner_up_reason(route: RouteRisk, above: RouteRisk) -> str:
+    """Why `route` ranks below the route just above it."""
     criterion = _deciding(above, route)
     name = f"Route {above.route_id}"
-    prefix = f"Ranked {_ordinal(position)}"
     if criterion is None:
-        return f"{prefix}: ties {name} on every criterion."
+        return f"Ties {name} on every criterion."
     if criterion.kind == "miles":
         return (
-            f"{prefix}: more {criterion.name} than {name} "
+            f"More {criterion.name} than {name} "
             f"({_fmt_miles(criterion.value(route))} vs {_fmt_miles(criterion.value(above))})."
         )
     if criterion.kind == "avg":
-        return (
-            f"{prefix}: higher average risk than {name} ({_avg(route):.2f} vs {_avg(above):.2f})."
-        )
-    return (
-        f"{prefix}: same risk as {name} but "
-        f"{_fmt_minutes(route.duration_s - above.duration_s)} slower."
-    )
+        return f"Higher average risk than {name} ({_avg(route):.2f} vs {_avg(above):.2f})."
+    return f"Same risk as {name}{_time_clause(route, above, contrast=False)}."

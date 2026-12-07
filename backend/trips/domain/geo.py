@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import itertools
 import math
 from collections.abc import Sequence
+
+import numpy as np
 
 EARTH_RADIUS_M = 6_371_008.8
 WEB_MERCATOR_RADIUS_M = 6_378_137.0
@@ -65,43 +66,53 @@ def haversine_m(a: LatLon, b: LatLon) -> float:
 
 
 def cumulative_distances_m(points: Sequence[LatLon]) -> list[float]:
-    distances = [0.0]
-    for previous, current in itertools.pairwise(points):
-        distances.append(distances[-1] + haversine_m(previous, current))
-    return distances
+    """Distance along the line at each vertex (haversine, vectorized: routes have 10,000+)."""
+    if len(points) < 2:
+        return [0.0] * len(points)
+    rad = np.radians(np.asarray(points, dtype=float))
+    lat, lon = rad[:, 0], rad[:, 1]
+    h = (
+        np.sin(np.diff(lat) / 2) ** 2
+        + np.cos(lat[:-1]) * np.cos(lat[1:]) * np.sin(np.diff(lon) / 2) ** 2
+    )
+    steps = 2 * EARTH_RADIUS_M * np.arcsin(np.minimum(1.0, np.sqrt(h)))
+    return np.concatenate([[0.0], np.cumsum(steps)]).tolist()
 
 
 def simplify_indices(points: Sequence[LatLon], tolerance_m: float) -> list[int]:
     """Ramer-Douglas-Peucker on a local flat projection. Returns the kept indices, in order.
 
     Keeping indices (not new points) lets callers keep the per-vertex times that belong to them.
+    Each split measures its whole span at once with numpy.
     """
     n = len(points)
     if n <= 2:
         return list(range(n))
 
-    lat0 = math.radians(sum(p[0] for p in points) / n)
-    xs = [EARTH_RADIUS_M * math.radians(p[1]) * math.cos(lat0) for p in points]
-    ys = [EARTH_RADIUS_M * math.radians(p[0]) for p in points]
+    coords = np.asarray(points, dtype=float)
+    lat0 = math.radians(float(coords[:, 0].mean()))
+    xs = EARTH_RADIUS_M * np.radians(coords[:, 1]) * math.cos(lat0)
+    ys = EARTH_RADIUS_M * np.radians(coords[:, 0])
 
-    keep = [False] * n
+    keep = np.zeros(n, dtype=bool)
     keep[0] = keep[-1] = True
     stack = [(0, n - 1)]
     while stack:
         first, last = stack.pop()
+        if last - first < 2:
+            continue
         ax, ay, bx, by = xs[first], ys[first], xs[last], ys[last]
         dx, dy = bx - ax, by - ay
         length = math.hypot(dx, dy)
-        farthest, max_distance = -1, -1.0
-        for i in range(first + 1, last):
-            if length == 0:
-                distance = math.hypot(xs[i] - ax, ys[i] - ay)
-            else:
-                distance = abs(dy * xs[i] - dx * ys[i] + bx * ay - by * ax) / length
-            if distance > max_distance:
-                farthest, max_distance = i, distance
-        if farthest != -1 and max_distance > tolerance_m:
+        px, py = xs[first + 1 : last], ys[first + 1 : last]
+        if length == 0:
+            distances = np.hypot(px - ax, py - ay)
+        else:
+            distances = np.abs(dy * px - dx * py + bx * ay - by * ax) / length
+        offset = int(np.argmax(distances))
+        if distances[offset] > tolerance_m:
+            farthest = first + 1 + offset
             keep[farthest] = True
             stack.append((first, farthest))
             stack.append((farthest, last))
-    return [i for i, kept in enumerate(keep) if kept]
+    return np.flatnonzero(keep).tolist()

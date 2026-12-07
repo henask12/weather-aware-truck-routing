@@ -11,10 +11,12 @@ of these go out in parallel:
 
 Each answer is used as soon as it lands, and the search stops the moment it has 3 distinct
 routes or ROUTE_ALTERNATIVES_WAIT_S runs out. Routes are kept only if distinct (see
-trips.domain.alternatives) and within 1.5x the fastest travel time; e.g. Phoenix -> Los
-Angeles: both corridors were over 1.5x, but the provider's alternatives arrived in 2.4 s and
-filled in. If the road network truly offers fewer than 3, the plan says so instead of
-inventing one.
+trips.domain.alternatives) and within 1.5x the fastest travel time.
+
+A corridor that misses is retried once on the same side: twice as far out if its route
+merged back onto one already kept (Dallas -> Atlanta: 12% south still lands on I-20), half as
+far if the route was too slow or there was no road. If the road network truly offers fewer
+than 3, the plan says so instead of inventing one.
 """
 
 from __future__ import annotations
@@ -23,13 +25,16 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cached_property
 from time import perf_counter
 
 import httpx
 from django.conf import settings
 
 from trips.domain.alternatives import (
+    Footprint,
     detour_corridors,
+    footprint,
     is_distinct,
     most_distinct_first,
     within_time_budget,
@@ -41,12 +46,19 @@ from trips.providers.base import ProviderRoute, RoutingProvider
 logger = logging.getLogger(__name__)
 
 TARGET_ROUTES = 3
+CORRIDOR_FRACTION = 0.12  # sideways offset of a corridor, as a share of the trip
+CORRIDOR_MAX_MI = 120.0
 
 
 @dataclass(frozen=True)
 class CandidateRoute:
     timeline: RouteTimeline
     road_names: tuple[str, ...]
+
+    @cached_property
+    def footprint(self) -> Footprint:
+        """Prepared once, then reused for every overlap test against this route."""
+        return footprint(self.timeline)
 
 
 @dataclass
@@ -105,6 +117,12 @@ def _result(task: asyncio.Task, log: RequestLog) -> list[CandidateRoute]:
     return routes
 
 
+# A missed corridor is retried once: further out if it merged into a kept route, closer in if
+# it was too slow or found no road.
+WIDER, NARROWER = 2.0, 0.5
+RETRY_SCALE = {"too similar": WIDER, "over 1.5x time": NARROWER, "no route": NARROWER}
+
+
 async def fetch_routes(
     provider: RoutingProvider,
     client: httpx.AsyncClient,
@@ -121,8 +139,10 @@ async def fetch_routes(
     )
     common = {"departure": departure, "gross_weight_kg": gross_weight_kg}
     deadline = perf_counter() + wait_s
+    straight = build_timeline([origin, destination], [Span(0, 1.0)])
 
-    logs = {name: RequestLog(name) for name in ("fastest", "left", "right", "alternatives")}
+    logs: dict[str, RequestLog] = {}
+    tasks: dict[asyncio.Task, str] = {}  # in the order started
 
     async def timed(name: str, call) -> list[ProviderRoute]:
         started = perf_counter()
@@ -131,20 +151,24 @@ async def fetch_routes(
         finally:
             logs[name].seconds = perf_counter() - started
 
-    def request(name: str, **kwargs) -> asyncio.Task:
+    def start(name: str, **kwargs) -> asyncio.Task:
+        logs[name] = RequestLog(name)
         call = provider.routes(client, origin, destination, **common, **kwargs)
-        return asyncio.create_task(timed(name, call))
+        task = asyncio.create_task(timed(name, call))
+        tasks[task] = name
+        return task
 
-    straight = build_timeline([origin, destination], [Span(0, 1.0)])
-    left_vias, right_vias = detour_corridors(straight)
-    fastest_task = request("fastest", alternatives=0)
-    sources = {
-        request("left", alternatives=0, via=left_vias): "left",
-        request("right", alternatives=0, via=right_vias): "right",
-        request("alternatives", alternatives=2): "alternatives",
-    }
-    optional = list(sources)
-    every_task = [fastest_task, *optional]
+    def corridor(side: str, scale: float = 1.0) -> list[LatLon]:
+        left, right = detour_corridors(
+            straight, fraction=CORRIDOR_FRACTION * scale, max_mi=CORRIDOR_MAX_MI * scale
+        )
+        return left if side == "left" else right
+
+    fastest_task = start("fastest", alternatives=0)
+    for side in ("left", "right"):
+        start(side, alternatives=0, via=corridor(side))
+    start("alternatives", alternatives=2)
+    pending = {task for task in tasks if task is not fastest_task}
 
     try:
         fastest = _candidates(await fastest_task)[0]
@@ -153,22 +177,21 @@ async def fetch_routes(
         counts = {"corridors": 0, "alternatives": 0}
 
         def consider(candidates: list[CandidateRoute], log: RequestLog) -> None:
-            kept = [route.timeline for route in keep]
-            for index in most_distinct_first([c.timeline for c in candidates], kept):
+            kept = [route.footprint for route in keep]
+            for index in most_distinct_first([c.footprint for c in candidates], kept):
                 candidate = candidates[index]
                 if len(keep) >= TARGET_ROUTES:
                     log.outcomes.append("not needed")
                 elif not within_time_budget(candidate.timeline, fastest.timeline.duration_s):
                     log.outcomes.append("over 1.5x time")
-                elif not is_distinct(candidate.timeline, [route.timeline for route in keep]):
+                elif not is_distinct(candidate.footprint, [route.footprint for route in keep]):
                     log.outcomes.append("too similar")
                 else:
                     keep.append(candidate)
                     log.outcomes.append("kept")
                     counts["alternatives" if log.name == "alternatives" else "corridors"] += 1
 
-        # Use each optional answer as soon as it lands; stop at 3 routes or the deadline.
-        pending = set(optional)
+        # Use each answer as soon as it lands; stop at 3 routes or the deadline.
         while pending and len(keep) < TARGET_ROUTES:
             remaining = deadline - perf_counter()
             if remaining <= 0:
@@ -176,22 +199,29 @@ async def fetch_routes(
             done, pending = await asyncio.wait(
                 pending, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
             )
-            for task in (t for t in optional if t in done):  # stable order
-                log = logs[sources[task]]
+            finished = [task for task in tasks if task in done]  # stable order
+            for task in finished:
+                log = logs[tasks[task]]
                 routes = _result(task, log)
                 consider(routes if log.name == "alternatives" else routes[:1], log)
+            # Retry missed corridors only after everything that landed has been considered.
+            for task in finished:
+                side = tasks[task]
+                scale = RETRY_SCALE.get(logs[side].outcomes[-1] if logs[side].outcomes else "")
+                if side in ("left", "right") and scale and len(keep) < TARGET_ROUTES:
+                    name = f"{side} {'wider' if scale > 1 else 'narrower'}"
+                    pending.add(start(name, alternatives=0, via=corridor(side, scale)))
         hit_deadline = bool(pending) and len(keep) < TARGET_ROUTES
     finally:
         # Don't leave requests running after the plan is decided (or has failed).
-        for task in every_task:
+        for task in tasks:
             if not task.done():
                 task.cancel()
-        await asyncio.gather(*every_task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
-    for task in optional:
-        log = logs[sources[task]]
+    for log in logs.values():
         if not log.outcomes:
-            log.outcomes.append("late" if task.cancelled() else "not needed")
+            log.outcomes.append("late" if hit_deadline else "not needed")
 
     search = RouteSearch(
         routes=keep,

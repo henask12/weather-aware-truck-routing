@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from time import perf_counter
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -199,7 +200,9 @@ async def create_plan(
         "request": {
             "origin": asdict(request.origin),
             "destination": asdict(request.destination),
-            "departure_local": request.departure.replace(tzinfo=None).isoformat(timespec="minutes"),
+            "departure_local": request.departure.astimezone(ZoneInfo(request.timezone))
+            .replace(tzinfo=None)
+            .isoformat(timespec="minutes"),
             "timezone": request.timezone,
             "load_lb": request.load_lb,
             "interval_mi": request.interval_mi,

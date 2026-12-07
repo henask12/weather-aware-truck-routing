@@ -93,7 +93,7 @@ def test_heavy_load_turns_the_wind_severe_and_flips_the_recommendation():
     assert routes["B"]["miles_by_level"]["severe"] > 0
     assert any(cp["load_rule_applied"] for cp in routes["B"]["checkpoints"])
     assert result["recommended_route_id"] == "C"
-    assert routes["C"]["reason"].startswith("Recommended:")
+    assert routes["C"]["recommended"] and routes["C"]["reason"].startswith("Fewer ")
 
 
 def test_interval_changes_checkpoint_spacing():
@@ -144,6 +144,58 @@ def test_provider_alternatives_fill_in_when_corridors_are_too_slow_to_drive():
     result, timings = plan(routing=routing)
     assert len(result["routes"]) == 3
     assert timings["routing"][1].split(" | ")[0] == "3 routes, 2 provider alternatives"
+
+
+def corridor_answers(
+    north, south, *, north_wide=None, south_wide=None, north_near=None, south_near=None
+):
+    """A `detour_for` that answers by side (north/south of the lat-40 trip) and by how far out
+    the stop points are: the first corridor sits ~32 mi out (0.46 deg), wider ~64, nearer ~16."""
+
+    def answer(via):
+        lat = via[0][0]
+        offset = abs(lat - ORIGIN[0])
+        if lat > ORIGIN[0]:
+            routes = north_wide if offset > 0.7 else north_near if offset < 0.3 else north
+        else:
+            routes = south_wide if offset > 0.7 else south_near if offset < 0.3 else south
+        return [routes] if routes is not None else []
+
+    return answer
+
+
+def test_a_corridor_that_merges_into_a_kept_route_is_retried_wider():
+    hugging = path_route([ORIGIN, (40.001, -102.5), DESTINATION], 4.1 * HOUR)  # ~DIRECT
+    routing = FakeRouting(
+        alternatives=[DIRECT],
+        detour_for=corridor_answers(hugging, SOUTH, north_wide=NORTH),
+    )
+    result, timings = plan(routing=routing)
+    assert len(result["routes"]) == 3
+    details = timings["routing"][1].split(" | ")[1]
+    assert "left 0.0s too similar" in details
+    assert "left wider 0.0s kept" in details
+
+
+def test_a_corridor_too_slow_to_drive_is_retried_nearer_the_straight_line():
+    crawl = path_route([ORIGIN, (39.5, -102.5), DESTINATION], 6.5 * HOUR)  # > 1.5 x 4 h
+    routing = FakeRouting(
+        alternatives=[DIRECT],
+        detour_for=corridor_answers(NORTH, crawl, south_near=SOUTH),
+    )
+    result, timings = plan(routing=routing)
+    assert len(result["routes"]) == 3
+    details = timings["routing"][1].split(" | ")[1]
+    assert "right 0.0s over 1.5x time" in details
+    assert "right narrower 0.0s kept" in details
+
+
+def test_a_retried_corridor_is_not_retried_again():
+    hugging = path_route([ORIGIN, (40.001, -102.5), DESTINATION], 4.1 * HOUR)
+    routing = FakeRouting(alternatives=[DIRECT], detour_for=corridor_answers(hugging, SOUTH))
+    result, _ = plan(routing=routing)
+    assert len(result["routes"]) == 2  # the wider retry found no road; no third attempt
+    assert sum(1 for call in routing.calls if call.get("via")) == 3
 
 
 def test_detours_much_slower_than_the_fastest_route_are_dropped():

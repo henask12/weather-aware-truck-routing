@@ -103,6 +103,15 @@ def test_heatmap_is_computed_once_and_cached(client, routing, weather):
     assert len(weather.requested_points) == requested  # served from the saved plan
 
 
+def test_large_responses_are_gzipped_for_clients_that_accept_it(client, routing, weather):
+    plan_id = client.post("/api/plans", body(), format="json").json()["id"]
+    plain = client.get(f"/api/plans/{plan_id}/heatmap")
+    zipped = client.get(f"/api/plans/{plan_id}/heatmap", HTTP_ACCEPT_ENCODING="gzip")
+    assert "Content-Encoding" not in plain
+    assert zipped["Content-Encoding"] == "gzip"
+    assert len(zipped.content) < len(plain.content) / 2
+
+
 def test_unknown_plan_is_404(client):
     response = client.get("/api/plans/00000000-0000-0000-0000-000000000000")
     assert response.status_code == 404

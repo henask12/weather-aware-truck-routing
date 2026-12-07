@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@fontsource-variable/overpass";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -34,28 +35,39 @@
   --color-risk-severe: var(--risk-severe);
   --color-risk-no-travel: var(--risk-no-travel);
   --color-risk-unknown: var(--risk-unknown);
+
+  --color-concrete: var(--concrete);
+  --color-ink: var(--ink);
+  --color-interstate: var(--interstate);
+  --color-shield-red: var(--shield-red);
+  --font-sans: "Overpass Variable", ui-sans-serif, system-ui, sans-serif;
 }
 
 :root {
-  --radius: 0.625rem;
+  --radius: 0.5rem;
   --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --foreground: #1c2430;
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
+  --primary: #1f4e9c;
+  --primary-foreground: #ffffff;
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted: #eef1f4;
+  --muted-foreground: #5b6675;
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --border: #d9dee4;
+  --input: #c9d0d8;
+  --ring: #1f4e9c;
+
+  --concrete: #f3f5f7;
+  --ink: #1c2430;
+  --interstate: #1f4e9c;
+  --shield-red: #c8102e;
 
   --risk-low: #2e9e5b;
   --risk-moderate: #e3b505;
@@ -92,5 +104,28 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
+    font-feature-settings: "tnum" 1; /* tabular figures: times and miles line up */
   }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* MapLibre popups in the app's type and colours. */
+.maplibregl-popup-content {
+  font-family: var(--font-sans);
+  color: var(--ink);
+  border-radius: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  box-shadow: 0 6px 24px rgb(28 36 48 / 0.18);
 }

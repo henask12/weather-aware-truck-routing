@@ -3,7 +3,7 @@
 A React + Django app that helps a truck driver pick the safest of 3 routes, based on the
 forecast weather at each checkpoint **when the truck gets there**, the load weight, and travel time.
 
-> Status: work in progress (day 2 of 4). Live app and walkthrough links will be added here.
+> Status: work in progress (day 3 of 4). Live app and walkthrough links will be added here.
 
 ## Quick start
 
@@ -37,8 +37,8 @@ API docs (OpenAPI): http://localhost:8000/api/docs/
 
 1. Geocode origin and destination (US and Canada).
 2. Request truck routes with the departure time and gross weight (HERE or TomTom).
-3. Keep 3 distinct routes. If the provider offers fewer, ask again through a stop point on each
-   side of the main route and in shortest-route mode (see "Three distinct routes").
+3. Keep 3 distinct routes: the fastest, detour corridors on each side and the provider's own
+   alternatives, requested in parallel (see "Three distinct routes").
 4. Spread each provider span's drive time over its vertices, so ETAs follow real road speeds.
 5. Place checkpoints at mile 0, every 10 / 25 / 50 miles (user's choice) and at the destination.
 6. Fetch the hourly forecast at each checkpoint (batched, cached) and read it **at that
@@ -106,11 +106,14 @@ requests go to the routing provider **in parallel**:
 3. the same corridor on the right;
 4. the provider's own alternatives.
 
-Each answer is used as soon as it lands. The search stops at 3 distinct routes within 1.5x the
-fastest time, or after 4 seconds. Why parallel: on TomTom, one truck route takes about 1 s but
-the same request with alternatives takes 3-9 s, so waiting for alternatives first made plans
-slow. If the road network truly offers fewer than 3 routes, the app says so rather than
-inventing one.
+Each answer is used as soon as it lands. A corridor that misses gets one retry on the same
+side: twice as far out if its route merged back onto one already kept (Dallas to Atlanta: 12%
+south of the line still ends up on I-20), half as far if it was over 1.5x the fastest time or
+found no road. The search stops as soon as it has 3 distinct routes within 1.5x the fastest
+time, or after 8 seconds (`ROUTE_ALTERNATIVES_WAIT_S`). Why parallel: on TomTom, one truck
+route takes about 1 s but the same request with alternatives takes 3-9 s, so waiting for
+alternatives first made plans slow. If the road network truly offers fewer than 3 routes, the
+app says so rather than inventing one.
 
 The `Server-Timing` header on `POST /api/plans` records what happened to each request, e.g.:
 
@@ -118,6 +121,37 @@ The `Server-Timing` header on `POST /api/plans` records what happened to each re
 routing;dur=4283;desc="3 routes, 2 provider alternatives | fastest 1.9s kept;
   left 2.0s over 1.5x time; right 4.2s late; alternatives 3.6s kept/kept/not needed"
 ```
+
+## The interface
+
+- **Trip form:** place search (debounced, cancellable), departure in the origin's local time
+  (the zone is looked up from the origin), load with presets that show the load rules, and
+  checkpoint spacing. Once a plan is open the form folds into a one-line trip summary.
+- **Recommendation:** the route to take, why it beat each other route, and a warning when every
+  route crosses No Travel. Each route row has a risk strip: the colour of every stretch, in
+  order, so you can see where along the trip the danger is.
+- **Map (MapLibre):** routes coloured stretch by stretch by risk, the selected route's
+  checkpoints with ETA and conditions on hover, and route labels with road shields.
+- **Time slider (0-48 h):** scrub or play. A truck marker on each route moves to where it would
+  be at that hour, and the corridor heatmap shows risk for this load, sustained wind, or
+  rain/snow at that hour, with a colour scale for each.
+- **Sharing:** every plan has a URL (`?plan=<id>`); the copy-link button shares it.
+
+### Performance
+
+- **Heatmap:** the corridor grid (about 200 cells) is drawn into a tiny image, one pixel per
+  cell, and the GPU smooths it across the map. A slider step recolours it (0.03 ms) and swaps
+  the image (0.2 ms); fractional hours blend the two neighbouring hourly frames, so motion is
+  continuous. All 49 frames arrive once as base64 typed arrays (81 KB, 7 KB gzipped).
+- **Measured** on the production build in headless Chrome with software WebGL (slower than a
+  real GPU): 51-57 fps while playing, 0.8 ms of main-thread work per slider step (median), no
+  long tasks. Date labels reuse `Intl.DateTimeFormat` instances (0.24 ms to build one, 0.007
+  ms to use one).
+- **Loading:** the app shell is 114 KB gzipped; MapLibre (316 KB gzipped) loads in its own chunk
+  while the form is already usable. The API gzips responses (a plan: 90 KB to 29 KB).
+- **Server:** route comparisons use each route's prepared footprint and a GEOS distance test
+  instead of building buffer polygons: 64 ms instead of 3.4 s for two 20,000-point routes. A
+  whole plan's own computation (not counting provider calls) takes about 0.3 s.
 
 ## Deployment
 
@@ -138,17 +172,22 @@ backend/
   trips/services/    plan orchestration, cached weather, 3-route guarantee
   trips/api/         REST endpoints, validation, error format
   trips/tests/       pytest suite (providers mocked; no network)
-frontend/
-  src/               React + TypeScript (Vite, Tailwind, shadcn/ui)
+frontend/src/
+  api/               typed API client (errors, Server-Timing)
+  components/        form, results, road shields; ui/ holds shadcn/ui-style primitives
+  components/map/    MapLibre map, heatmap painter, legend, time slider
+  lib/               pure helpers: time zones, geometry along a route, heatmap colours
+  state/             UI state (selected route, slider hour, layer) in a small Zustand store
 ```
 
 ## Tests
 
 ```powershell
-cd backend; pytest          # domain rules + API
-cd frontend; npm test       # vitest
+cd backend; pytest          # 181 tests: domain rules, route search, API (no network)
+cd frontend; npm test       # 32 tests: API client, time zones, geometry, heatmap, shields
 ```
 
 CI (GitHub Actions) runs lint, type checks, tests and the frontend build on every push.
 
-`frontend/src/components/ui` will hold components generated by the shadcn CLI.
+`frontend/src/components/ui` holds shadcn/ui-style components written by hand (on Radix
+primitives), because the shadcn registry wasn't reachable when the project was set up.

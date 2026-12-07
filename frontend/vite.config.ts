@@ -18,6 +18,10 @@ export default defineConfig({
       '/api': process.env.API_PROXY_TARGET ?? 'http://localhost:8000',
     },
   },
+  build: {
+    // MapLibre (~1.1 MB, ~300 KB gzipped) is loaded lazily in its own chunk on purpose.
+    chunkSizeWarningLimit: 1300,
+  },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],

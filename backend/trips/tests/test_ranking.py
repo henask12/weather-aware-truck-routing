@@ -52,8 +52,10 @@ def test_fewer_severe_miles_wins_even_if_slower():
     ranking = rank_routes([a, b])
     assert [r.risk.route_id for r in ranking.routes] == ["B", "A"]
     assert ranking.routes[0].recommended
-    assert ranking.routes[0].reason == "Recommended: Severe miles 0 vs 50 on Route A (+3 h 0 min)."
-    assert ranking.routes[1].reason == "Ranked 2nd: more Severe miles than Route B (50 vs 0)."
+    assert ranking.routes[0].reason == (
+        "Fewer Severe miles than Route A (0 vs 50), though 3 h 0 min slower."
+    )
+    assert ranking.routes[1].reason == "More Severe miles than Route B (50 vs 0)."
 
 
 def test_high_miles_decide_when_severe_ties():
@@ -75,8 +77,8 @@ def test_travel_time_decides_last():
     b = route("B", [L, L, L], hours=2)
     ranking = rank_routes([a, b])
     assert ranking.routes[0].risk.route_id == "B"
-    assert ranking.routes[0].reason == "Recommended: same risk as Route A, 1 h 0 min faster."
-    assert ranking.routes[1].reason == "Ranked 2nd: same risk as Route B but 1 h 0 min slower."
+    assert ranking.routes[0].reason == "Same risk as Route A and 1 h 0 min faster."
+    assert ranking.routes[1].reason == "Same risk as Route B and 1 h 0 min slower."
 
 
 def test_no_travel_outranks_severe():
@@ -109,7 +111,7 @@ def test_exact_ties_keep_provider_order():
     b = route("B", [L, L, L])
     ranking = rank_routes([a, b])
     assert [r.risk.route_id for r in ranking.routes] == ["A", "B"]
-    assert ranking.routes[1].reason == "Ranked 2nd: ties Route A on every criterion."
+    assert ranking.routes[1].reason == "Ties Route A on every criterion."
 
 
 def test_three_routes_get_ranks_1_to_3():

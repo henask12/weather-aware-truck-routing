@@ -36,6 +36,9 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    # Plans and heatmaps are 80-90 KB of JSON; gzip cuts them to 7-30 KB. Responses hold no
+    # secrets or CSRF tokens, so compression-oracle attacks (BREACH) have nothing to read.
+    "django.middleware.gzip.GZipMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -95,8 +98,9 @@ SPECTACULAR_SETTINGS = {
 # Routing provider ("here" or "tomtom") and its key. Read by trips.providers.
 ROUTING_PROVIDER = os.getenv("ROUTING_PROVIDER", "here").strip().lower()
 ROUTING_API_KEY = os.getenv("ROUTING_API_KEY", "")
-# Longest wait for the optional route requests (detour corridors, provider alternatives).
-ROUTE_ALTERNATIVES_WAIT_S = float(os.getenv("ROUTE_ALTERNATIVES_WAIT_S", "4.0"))
+# Longest wait for the optional route requests (detour corridors and their retries, provider
+# alternatives). The search ends sooner whenever 3 distinct routes are in.
+ROUTE_ALTERNATIVES_WAIT_S = float(os.getenv("ROUTE_ALTERNATIVES_WAIT_S", "8.0"))
 
 # Weather. A paid Open-Meteo plan uses https://customer-api.open-meteo.com/v1/forecast + a key.
 OPEN_METEO_URL = os.getenv("OPEN_METEO_URL", "https://api.open-meteo.com/v1/forecast")

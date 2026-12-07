@@ -9,12 +9,12 @@ provider's own are slow or too similar.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString
 
-from .geo import bearing_deg, destination_point, mercator_scale, to_mercator
+from .geo import WEB_MERCATOR_RADIUS_M, bearing_deg, destination_point, mercator_scale
 from .sampling import RouteTimeline
 from .units import miles_to_meters
 
@@ -24,40 +24,67 @@ SAMPLE_STEP_M = 1000.0
 MAX_DURATION_RATIO = 1.5
 
 
-def _samples(route: RouteTimeline, step_m: float) -> list[tuple[float, float]]:
-    count = max(2, int(route.distance_m // step_m) + 1)
-    positions = np.linspace(0, route.distance_m, count)
-    return [route.locate(float(d))[:2] for d in positions]
+@dataclass(frozen=True, eq=False)
+class Footprint:
+    """A route prepared for overlap tests, in Web Mercator: points every SAMPLE_STEP_M along it
+    and its line, simplified and indexed. Build it once per route and reuse it."""
+
+    samples: np.ndarray  # shapely Points
+    line: shapely.LineString
+    near: float  # NEAR_M in Mercator metres at the route's mean latitude
 
 
-def overlap_fraction(route: RouteTimeline, other: RouteTimeline) -> float:
+def _mercator(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
+    x = WEB_MERCATOR_RADIUS_M * np.radians(lon)
+    y = WEB_MERCATOR_RADIUS_M * np.log(np.tan(np.pi / 4 + np.radians(lat) / 2))
+    return np.column_stack([x, y])
+
+
+def footprint(route: RouteTimeline) -> Footprint:
+    points = np.asarray(route.points, dtype=float)
+    cum = np.asarray(route.cum_dist_m, dtype=float)
+    count = max(2, int(route.distance_m // SAMPLE_STEP_M) + 1)
+    along = np.linspace(0.0, route.distance_m, count)
+    lat = np.interp(along, cum, points[:, 0])
+    lon = np.interp(along, cum, points[:, 1])
+    near = NEAR_M * mercator_scale(float(lat.mean()))
+    # Simplifying at a sixth of the 300 m threshold cannot change the answer, and provider
+    # shapes have 10,000+ points.
+    line = shapely.simplify(shapely.linestrings(_mercator(points[:, 0], points[:, 1])), near / 6)
+    shapely.prepare(line)
+    return Footprint(shapely.points(_mercator(lat, lon)), line, near)
+
+
+Shape = RouteTimeline | Footprint
+
+
+def _footprint(shape: Shape) -> Footprint:
+    return shape if isinstance(shape, Footprint) else footprint(shape)
+
+
+def overlap_fraction(route: Shape, other: Shape) -> float:
     """Share of `route` lying within NEAR_M of `other`."""
-    samples = _samples(route, SAMPLE_STEP_M)
-    lat0 = sum(lat for lat, _ in samples) / len(samples)
-    near = NEAR_M * mercator_scale(lat0)
-    # Simplifying at a sixth of the 300 m threshold cannot change the answer but makes the
-    # buffer far cheaper on 10,000+ point provider shapes.
-    shape = LineString([to_mercator(lat, lon) for lat, lon in other.points])
-    zone = shape.simplify(near / 6).buffer(near)
-    shapely.prepare(zone)
-    xy = np.array([to_mercator(lat, lon) for lat, lon in samples])
-    return float(np.mean(shapely.contains_xy(zone, xy[:, 0], xy[:, 1])))
+    a, b = _footprint(route), _footprint(other)
+    return float(np.mean(shapely.dwithin(b.line, a.samples, a.near)))
 
 
-def similarity(a: RouteTimeline, b: RouteTimeline) -> float:
+def similarity(a: Shape, b: Shape) -> float:
     """Symmetric: the larger of the two overlap fractions."""
+    a, b = _footprint(a), _footprint(b)
     return max(overlap_fraction(a, b), overlap_fraction(b, a))
 
 
-def is_distinct(candidate: RouteTimeline, kept: Sequence[RouteTimeline]) -> bool:
+def is_distinct(candidate: Shape, kept: Sequence[Shape]) -> bool:
+    candidate = _footprint(candidate)
     return all(similarity(candidate, route) < SAME_ROUTE_OVERLAP for route in kept)
 
 
-def pick_distinct(routes: Sequence[RouteTimeline]) -> list[int]:
+def pick_distinct(routes: Sequence[Shape]) -> list[int]:
     """Indices of routes to keep, in order; a route too similar to an earlier one is dropped."""
+    prepared = [_footprint(route) for route in routes]
     kept: list[int] = []
-    for index, route in enumerate(routes):
-        if is_distinct(route, [routes[i] for i in kept]):
+    for index, route in enumerate(prepared):
+        if is_distinct(route, [prepared[i] for i in kept]):
             kept.append(index)
     return kept
 
@@ -94,9 +121,8 @@ def detour_corridors(
     return corridors
 
 
-def most_distinct_first(
-    candidates: Sequence[RouteTimeline], kept: Sequence[RouteTimeline]
-) -> list[int]:
+def most_distinct_first(candidates: Sequence[Shape], kept: Sequence[Shape]) -> list[int]:
     """Order candidate indices by how little they overlap the routes already kept."""
+    kept = [_footprint(k) for k in kept]
     scores = [max((similarity(c, k) for k in kept), default=0.0) for c in candidates]
     return sorted(range(len(candidates)), key=lambda i: (scores[i], i))
